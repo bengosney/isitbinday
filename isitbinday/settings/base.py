@@ -42,6 +42,7 @@ INSTALLED_APPS = [
     "food",
     "books",
     "recipes",
+    "mcp_server",
 ]
 
 MIDDLEWARE = [
@@ -155,6 +156,16 @@ REST_FRAMEWORK = {
         "rest_framework.authentication.SessionAuthentication",
         "rest_framework.authentication.BasicAuthentication",
     ),
+}
+
+DJANGO_MCP_AUTHENTICATION_CLASSES = [
+    "rest_framework_simplejwt.authentication.JWTAuthentication",
+    "rest_framework.authentication.BasicAuthentication",
+]
+DJANGO_MCP_ENDPOINT = "api/mcp"
+DJANGO_MCP_GLOBAL_SERVER_CONFIG = {
+    "name": "isitbinday",
+    "instructions": "Read and add recipes in the user's isitbinday recipe book.",
 }
 
 CORS_ALLOWED_ORIGIN_REGEXES = [
