@@ -82,6 +82,15 @@ class RecipeStepSerializer(serializers.ModelSerializer):
         read_only_fields = ["id", "position"]
 
 
+class RecipeListSerializer(serializers.ModelSerializer):
+    """What the recipe list returns: enough to show and link to each recipe, without its ingredients and steps."""
+
+    class Meta:
+        model = models.Recipe
+        fields = ["id", "name", "slug", "description", "time", "link", "created", "last_updated"]
+        read_only_fields = fields
+
+
 class RecipeSerializer(serializers.ModelSerializer):
     """A whole recipe. Writing ingredients or steps replaces that list, in the order given."""
 

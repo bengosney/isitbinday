@@ -219,3 +219,22 @@ def test_put_reorders(client):
     data = client.put(_detail(created["slug"]), body, format="json").json()
     assert [i["name"] for i in data["ingredients"]] == ["salt", "butter", "bread"]
     assert [s["description"] for s in data["steps"]] == ["Eat it.", "Butter it.", "Toast it."]
+
+
+@pytest.mark.django_db
+def test_list_is_a_summary(client):
+    _create(client)
+    _create(client, name="Beans")
+    response = client.get(reverse("recipe-list"))
+    assert response.status_code == 200
+    results = response.json()["results"]
+    assert [r["name"] for r in results] == ["Beans", "Toast"]
+    assert set(results[0]) == {"id", "name", "slug", "description", "time", "link", "created", "last_updated"}
+
+
+@pytest.mark.django_db
+def test_list_only_mine(client):
+    _create(client)
+    other = APIClient()
+    other.force_authenticate(User.objects.create_user("other", password="pw"))
+    assert other.get(reverse("recipe-list")).json()["results"] == []
