@@ -8,12 +8,16 @@ def number_existing_rows(apps, schema_editor):
     for model_name in ("Ingredient", "Step"):
         model = apps.get_model("recipes", model_name)
         position, recipe_id, batch = 0, None, []
-        for row in model.objects.order_by("recipe_id", "pk").only("pk", "recipe_id"):
+        rows = model.objects.order_by("recipe_id", "pk").only("pk", "recipe_id").iterator(chunk_size=500)
+        for row in rows:
             position = position + 1 if row.recipe_id == recipe_id else 1
             recipe_id = row.recipe_id
             row.position = position
             batch.append(row)
-        model.objects.bulk_update(batch, ["position"], batch_size=500)
+            if len(batch) == 500:
+                model.objects.bulk_update(batch, ["position"])
+                batch = []
+        model.objects.bulk_update(batch, ["position"])
 
 
 class Migration(migrations.Migration):
@@ -42,12 +46,16 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name="ingredient",
             name="position",
-            field=models.PositiveIntegerField(blank=True, default=0),
+            # A database default as well, so web workers still on the old code can keep adding rows
+            # while the release runs
+            field=models.PositiveIntegerField(blank=True, db_default=0, default=0),
         ),
         migrations.AddField(
             model_name="step",
             name="position",
-            field=models.PositiveIntegerField(blank=True, default=0),
+            # A database default as well, so web workers still on the old code can keep adding rows
+            # while the release runs
+            field=models.PositiveIntegerField(blank=True, db_default=0, default=0),
         ),
         migrations.RunPython(number_existing_rows, migrations.RunPython.noop),
     ]

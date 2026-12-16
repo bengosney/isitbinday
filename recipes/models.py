@@ -36,7 +36,7 @@ class Ingredient(OwnedTimeStampedModel):
 
     name = models.CharField(max_length=255)
     quantity = models.DecimalField(max_digits=10, decimal_places=2)
-    position = models.PositiveIntegerField(default=0, blank=True)
+    position = models.PositiveIntegerField(default=0, db_default=0, blank=True)
 
     class Meta:
         ordering = ["position", "pk"]
@@ -179,7 +179,7 @@ class Unit(OwnedTimeStampedModel):
 class Step(OwnedTimeStampedModel):
     recipe = models.ForeignKey("recipes.recipe", related_name="steps", on_delete=models.CASCADE)
     description = models.TextField(max_length=512)
-    position = models.PositiveIntegerField(default=0, blank=True)
+    position = models.PositiveIntegerField(default=0, db_default=0, blank=True)
 
     class Meta:
         ordering = ["position", "pk"]
