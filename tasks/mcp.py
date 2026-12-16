@@ -1,0 +1,196 @@
+# Standard Library
+from datetime import date, datetime
+from typing import Literal
+
+# Django
+from django.db import transaction
+from django.utils import timezone
+
+# Third Party
+from django_fsm import TransitionNotAllowed
+from mcp_server import MCPToolset
+from recurrent.event_parser import RecurringEvent
+
+# Locals
+from .models import Task
+
+TaskAction = Literal["start", "done", "cancel", "back_to_todo"]
+
+# Tool action name -> Task transition method
+ACTIONS = {
+    "start": "do",
+    "done": "done",
+    "cancel": "cancel",
+    "back_to_todo": "todo",
+}
+
+
+def _task_data(task: Task) -> dict:
+    return {
+        "id": task.pk,
+        "title": task.title,
+        "state": task.state,
+        "due_date": task.due_date.isoformat() if task.due_date else None,
+        "show_after": task.show_after.isoformat() if task.show_after else None,
+        "effort": task.effort,
+        "repeats": task.repeats,
+        "blocked_by": task.blocked_by_id,
+        "completed": task.completed.isoformat() if task.completed else None,
+    }
+
+
+def _parse_date(value: str, field: str) -> date | None:
+    if not value:
+        return None
+    try:
+        return date.fromisoformat(value)
+    except ValueError as e:
+        raise ValueError(f"{field} must be a date like 2026-12-31, not {value!r}") from e
+
+
+def _check_repeats(repeats: str) -> None:
+    """Make sure completing the task can schedule the next one (see Task.done)."""
+    if repeats and not isinstance(RecurringEvent(now_date=datetime.now()).parse(f"in {repeats}"), datetime):
+        raise ValueError(f"Can't understand repeats={repeats!r}. Use a gap like '3 days', '2 weeks' or '1 month'.")
+
+
+class TaskTools(MCPToolset):
+    """MCP tools for the signed-in user's to-do list."""
+
+    def _user(self):
+        user = getattr(self.request, "user", None)
+        if user is None or not user.is_authenticated:
+            raise PermissionError("Not authenticated")
+        return user
+
+    def _tasks(self):
+        return Task.objects.for_user(self._user()).exclude(archived=Task.ARCHIVE_STATE_ARCHIVED)
+
+    def _task(self, task_id: int) -> Task:
+        task = self._tasks().filter(pk=task_id).first()
+        if task is None:
+            raise ValueError(f"No task with id {task_id}")
+        return task
+
+    def _blocker(self, blocked_by: int | None, task: Task | None = None) -> Task | None:
+        if not blocked_by:
+            return None
+        if task is not None and blocked_by == task.pk:
+            raise ValueError("A task can't block itself")
+        return self._task(blocked_by)
+
+    def list_tasks(
+        self,
+        state: Literal["", "todo", "doing", "done", "canceled"] = "",
+        search: str = "",
+        include_upcoming: bool = False,
+        limit: int = 50,
+    ) -> list[dict]:
+        """List my tasks in my list order.
+
+        By default this is what the app shows: tasks not archived and already due to show
+        (show_after is today or earlier). Set include_upcoming to also see repeating tasks
+        that are scheduled to come back later. Filter by state and/or text in the title.
+        """
+        qs = self._tasks()
+        if not include_upcoming:
+            qs = qs.filter(show_after__lte=timezone.localdate())
+        if state:
+            qs = qs.filter(state=state)
+        if search:
+            qs = qs.filter(title__icontains=search)
+        return [_task_data(t) for t in qs.order_by("position", "pk")[: max(1, min(limit, 200))]]
+
+    def get_task(self, task_id: int) -> dict:
+        """Get one of my tasks by id."""
+        return _task_data(self._task(task_id))
+
+    def create_task(
+        self,
+        title: str,
+        due_date: str = "",
+        repeats: str = "",
+        effort: int = 0,
+        show_after: str = "",
+        blocked_by: int = 0,
+    ) -> dict:
+        """Add a task to my list.
+
+        due_date and show_after are dates like 2026-12-31; show_after hides the task until then.
+        repeats is the gap after completing it before it comes back, like "3 days", "2 weeks" or
+        "1 month". It's counted from when the task is done, not from a fixed schedule.
+        blocked_by is the id of another of my tasks that has to be done first.
+        """
+        if not title.strip():
+            raise ValueError("A task needs a title")
+        _check_repeats(repeats)
+        task = Task(
+            owner=self._user(),
+            title=title.strip()[:255],
+            due_date=_parse_date(due_date, "due_date"),
+            repeats=repeats.strip(),
+            effort=effort,
+            blocked_by=self._blocker(blocked_by),
+        )
+        if show_after:
+            task.show_after = _parse_date(show_after, "show_after")
+        task.save()
+        return _task_data(task)
+
+    def update_task(
+        self,
+        task_id: int,
+        title: str | None = None,
+        due_date: str | None = None,
+        repeats: str | None = None,
+        effort: int | None = None,
+        show_after: str | None = None,
+        blocked_by: int | None = None,
+    ) -> dict:
+        """Change details of one of my tasks. Leave out anything that shouldn't change.
+
+        Pass an empty string for due_date or repeats, or 0 for blocked_by, to clear them.
+        To move a task between todo, doing, done and canceled, use change_task_state.
+        """
+        task = self._task(task_id)
+        if title is not None:
+            if not title.strip():
+                raise ValueError("A task needs a title")
+            task.title = title.strip()[:255]
+        if due_date is not None:
+            task.due_date = _parse_date(due_date, "due_date")
+        if repeats is not None:
+            _check_repeats(repeats)
+            task.repeats = repeats.strip()
+        if effort is not None:
+            task.effort = effort
+        if show_after is not None:
+            task.show_after = _parse_date(show_after, "show_after") or timezone.localdate()
+        if blocked_by is not None:
+            task.blocked_by = self._blocker(blocked_by, task)
+        task.save()
+        return _task_data(task)
+
+    def change_task_state(self, task_id: int, action: TaskAction) -> dict:
+        """Move one of my tasks along: "start" (todo to doing), "done", "cancel", or "back_to_todo" (from doing).
+
+        Marking a repeating task done also schedules its next copy; that's returned as next_task.
+        """
+        task = self._task(task_id)
+        before = set(Task.objects.for_user(task.owner).values_list("pk", flat=True))
+        try:
+            with transaction.atomic():
+                getattr(task, ACTIONS[action])()
+                task.save()
+        except TransitionNotAllowed as e:
+            allowed = ", ".join(a for a, m in ACTIONS.items() if m in task.available_state_transitions)
+            raise ValueError(
+                f"Can't {action.replace('_', ' ')} a task that is {task.state}. From here you can: {allowed or 'nothing'}"
+            ) from e
+
+        result = {"task": _task_data(task)}
+        if action == "done" and task.repeats:
+            new = Task.objects.for_user(task.owner).exclude(pk__in=before).order_by("-pk").first()
+            if new is not None:
+                result["next_task"] = _task_data(new)
+        return result

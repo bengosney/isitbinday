@@ -168,14 +168,14 @@ DJANGO_MCP_AUTHENTICATION_CLASSES = [
 DJANGO_MCP_ENDPOINT = "api/mcp"
 DJANGO_MCP_GLOBAL_SERVER_CONFIG = {
     "name": "isitbinday",
-    "instructions": "Read and add recipes in the user's isitbinday recipe book.",
+    "instructions": "Read and add recipes in the user's isitbinday recipe book, and manage their to-do list (tasks).",
 }
 
 LOGIN_URL = "accounts:login"
 
 # OAuth server, so MCP clients like Claude can connect. See isitbinday/oauth.py.
 OAUTH2_PROVIDER = {
-    "SCOPES": {"mcp": "Read and add to your recipes"},
+    "SCOPES": {"mcp": "Read and change your recipes and tasks"},
     "DEFAULT_SCOPES": ["mcp"],
     "PKCE_REQUIRED": True,
     "REQUEST_APPROVAL_PROMPT": "auto",
