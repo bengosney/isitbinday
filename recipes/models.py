@@ -84,6 +84,7 @@ class Recipe(OwnedTimeStampedModel):
 
     class Meta:
         unique_together = [["owner", "name"]]
+        ordering = ["name"]
 
     def __str__(self):
         return str(self.name)

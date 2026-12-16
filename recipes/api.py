@@ -46,9 +46,10 @@ class RecipeViewSet(BaseViewSet):
 
     def get_queryset(self):
         queryset = super().get_queryset()
-        if self.action == "list":
-            return queryset.order_by("name")
-        return queryset.prefetch_related("ingredients__unit", "steps")
+        if self.action != "list":
+            # A single recipe is returned with its ingredients and steps
+            queryset = queryset.prefetch_related("ingredients__unit", "steps")
+        return queryset
 
     @action(detail=False, methods=["put", "post"])
     def from_url(self, request):
