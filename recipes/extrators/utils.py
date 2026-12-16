@@ -1,5 +1,6 @@
 # Standard Library
 import fractions
+import re
 from datetime import timedelta
 from functools import lru_cache
 from unicodedata import normalize
@@ -56,3 +57,22 @@ def get_raw_html(url: str) -> str:
             if len(body) > MAX_PAGE_BYTES:
                 raise ValueError("Page is too large to import")
         return body.decode(r.encoding or r.apparent_encoding or "utf-8", errors="replace")
+
+
+INGREDIENT_RE = re.compile(r"^(([\d\.\/]+)\s*([\w,\.]+))\s+(.+)$")
+
+
+def parse_ingredient(text: str):
+    """Turn "2 tbsp soy sauce" into name, quantity and unit. Anything without a known unit counts as "of"."""
+    # Locals
+    from ..models import Unit
+    from ..services import DEFAULT_UNIT, IngredientData
+
+    norm = un_unicode(text).strip()
+    matches = INGREDIENT_RE.match(norm)
+    if not matches:
+        return IngredientData(name=norm, quantity=1, unit=DEFAULT_UNIT)
+    quantity = float(fractions.Fraction(matches[2]))
+    if Unit.is_unit(matches[3]):
+        return IngredientData(name=matches[4], quantity=quantity, unit=matches[3])
+    return IngredientData(name=f"{matches[3]} {matches[4]}", quantity=quantity, unit=DEFAULT_UNIT)

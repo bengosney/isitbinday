@@ -1,5 +1,6 @@
 # Standard Library
 import importlib
+import json
 
 # Django
 from django.apps import apps
@@ -11,6 +12,7 @@ import pytest
 from rest_framework.test import APIClient
 
 # Locals
+from .extrators import SchemaOrg
 from .models import Ingredient, Recipe, Step, Unit
 
 
@@ -80,3 +82,36 @@ def test_migration_numbers_existing_rows_by_id(user):
     assert [(s.description, s.position) for s in Step.objects.filter(recipe=recipe)] == [("a", 1), ("b", 2)]
     assert Step.objects.get(recipe=other).position == 1
     assert Ingredient.objects.get().position == 1
+
+
+def _page(ingredients, steps):
+    data = {
+        "@type": "Recipe",
+        "name": "Soup",
+        "description": "",
+        "recipeIngredient": ingredients,
+        "recipeInstructions": [{"text": s} for s in steps],
+    }
+    return f'<script type="application/ld+json">{json.dumps(data)}</script>'
+
+
+@pytest.mark.django_db
+def test_reimport_replaces_ingredients_and_steps(user):
+    SchemaOrg(user).parse(_page(["1 l water", "2 kg carrots"], ["Chop.", "Boil."]), "https://example.com/soup")
+    SchemaOrg(user).parse(_page(["1 l water", "1 kg onions"], ["Boil."]), "https://example.com/soup")
+    recipe = Recipe.objects.get(owner=user, name="Soup")
+    assert [i.name for i in recipe.ingredients.all()] == ["water", "onions"]
+    assert [s.description for s in recipe.steps.all()] == ["Boil."]
+    assert Recipe.objects.count() == 1
+
+
+@pytest.mark.django_db
+def test_import_keeps_page_order_and_units(user):
+    SchemaOrg(user).parse(_page(["200 g flour", "salt to taste", "1/2 tsp salt"], ["Mix.", "Bake."]), "https://e.com/x")
+    ingredients = list(Recipe.objects.get(name="Soup").ingredients.select_related("unit"))
+    assert [(i.name, float(i.quantity), i.unit.name) for i in ingredients] == [
+        ("flour", 200.0, "g"),
+        ("salt to taste", 1.0, "of"),
+        ("salt", 0.5, "tsp"),
+    ]
+    assert [i.position for i in ingredients] == [1, 2, 3]
