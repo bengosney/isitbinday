@@ -101,21 +101,6 @@ def test_archived_list_only_has_archived_tasks(api_client, user):
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("method", ["get", "post"])
-def test_auto_archive_only_touches_my_tasks(api_client, user, method):
-    long_ago = timezone.now() - datetime.timedelta(days=10)
-    mine = Task.objects.create(owner=user, title="Mine", state=Task.STATE_DONE, completed=long_ago)
-    other = User.objects.create_user("other", password="pw")
-    theirs = Task.objects.create(owner=other, title="Theirs", state=Task.STATE_DONE, completed=long_ago)
-
-    response = getattr(api_client, method)(reverse("task-auto-archive"))
-    assert response.status_code == 200
-    assert response.json()["count"] == 1
-    assert Task.objects.get(pk=mine.pk).archived == Task.ARCHIVE_STATE_ARCHIVED
-    assert Task.objects.get(pk=theirs.pk).archived == Task.ARCHIVE_STATE_ACTIVE
-
-
-@pytest.mark.django_db
 def test_cancelled_tasks_get_auto_archived(user):
     task = Task.objects.create(owner=user, title="Nope")
     task.cancel()
@@ -163,12 +148,6 @@ def test_auto_archive_keeps_other_fields(user, monkeypatch):
     fresh = Task.objects.get(pk=task.pk)
     assert fresh.archived == Task.ARCHIVE_STATE_ARCHIVED
     assert fresh.title == "New title"
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("days", ["soon", "-1"])
-def test_auto_archive_bad_days_is_a_400(api_client, days):
-    assert api_client.post(reverse("task-auto-archive"), {"days": days}, format="json").status_code == 400
 
 
 @pytest.mark.django_db
@@ -229,3 +208,9 @@ def test_upcoming_task_can_be_fetched_and_edited(api_client, user):
     assert api_client.patch(detail, {"title": "Later still"}, format="json").status_code == 200
     assert api_client.get(reverse("task-do", args=[later.pk])).status_code == 200
     assert [t["title"] for t in api_client.get(reverse("task-list")).json()["results"]] == []
+
+
+@pytest.mark.django_db
+def test_auto_archive_endpoint_is_gone(api_client):
+    # Archiving runs daily from cron (manage.py auto_archive) instead
+    assert api_client.get("/api/tasks/tasks/auto_archive/").status_code == 404

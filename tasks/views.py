@@ -10,7 +10,6 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 
 # Locals
-from .jobs import archive_cutoff, archive_finished_tasks
 from .models import Sprint, Task, TransitionError
 from .permissions import IsOwner
 from .serializers import SprintSerializer, TaskSerializer
@@ -157,20 +156,6 @@ class TaskViewSet(viewsets.ModelViewSet):
     @action(detail=False)
     def due_date_states(self, request):
         return Response({"states": list(Task.STATES_DUE_DATE_MATTERS)})
-
-    # Archiving now also runs daily for everyone (manage.py auto_archive, from cron in app.json). This stays
-    # until the frontend stops calling it on load; GET stays for now so existing callers keep working.
-    @action(detail=False, methods=["get", "post"])
-    def auto_archive(self, request):
-        try:
-            days = int(request.query_params.get("days", request.data.get("days", 3)))
-        except TypeError, ValueError:
-            return Response({"days": ["Must be a whole number of days."]}, status=400)
-        if days < 0:
-            return Response({"days": ["Can't be negative."]}, status=400)
-        before = archive_cutoff(days)
-        count = archive_finished_tasks(owner=request.user, before=before)
-        return Response({"ok": True, "count": count, "before": before})
 
 
 class SprintViewSet(viewsets.ModelViewSet):
