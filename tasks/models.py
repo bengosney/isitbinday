@@ -154,14 +154,15 @@ class Task(StateMixin, OwnedTimeStampedModel, SaveContextManagerMixin):
     def auto_archive(cls, before, owner=None):
         """Archive done and cancelled tasks finished on or before the date ``before``; only ``owner``'s if given.
 
-        Tasks cancelled before cancel() recorded ``completed`` fall back to when they were last updated.
+        Finished tasks with no ``completed`` (e.g. cancelled before cancel() recorded it) fall back to when
+        they were last updated.
         Returns how many tasks this call archived.
         """
         if isinstance(before, datetime):
             before = before.date()
         # Compare dates, so anything finished during the cutoff day counts too
         finished = Q(state__in=[cls.STATE_DONE, cls.STATE_CANCELED], completed__date__lte=before) | Q(
-            state=cls.STATE_CANCELED, completed__isnull=True, last_updated__date__lte=before
+            state__in=[cls.STATE_DONE, cls.STATE_CANCELED], completed__isnull=True, last_updated__date__lte=before
         )
         candidates = cls.objects.filter(finished).exclude(archived=cls.ARCHIVE_STATE_ARCHIVED)
         if owner is not None:
@@ -170,8 +171,10 @@ class Task(StateMixin, OwnedTimeStampedModel, SaveContextManagerMixin):
         count = 0
         for pk in candidates.values_list("pk", flat=True):
             with transaction.atomic():
-                # Lock and re-read, so a task archived by another run meanwhile isn't counted twice
-                task = cls.objects.select_for_update().filter(pk=pk, archived=cls.ARCHIVE_STATE_ACTIVE).first()
+                # Lock and re-check, so a task archived by another run, or reopened or edited, meanwhile is skipped
+                task = (
+                    cls.objects.select_for_update().filter(finished, pk=pk, archived=cls.ARCHIVE_STATE_ACTIVE).first()
+                )
                 if task is None:
                     continue
                 with suppress(TransitionNotAllowed):

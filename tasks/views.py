@@ -1,6 +1,5 @@
 # Standard Library
 from collections import defaultdict
-from datetime import timedelta
 
 # Django
 from django.utils import timezone
@@ -11,7 +10,7 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 
 # Locals
-from .jobs import archive_finished_tasks
+from .jobs import archive_cutoff, archive_finished_tasks
 from .models import Sprint, Task, TransitionError
 from .permissions import IsOwner
 from .serializers import SprintSerializer, TaskSerializer
@@ -169,8 +168,8 @@ class TaskViewSet(viewsets.ModelViewSet):
             return Response({"days": ["Must be a whole number of days."]}, status=400)
         if days < 0:
             return Response({"days": ["Can't be negative."]}, status=400)
-        count = archive_finished_tasks(days, owner=request.user)
-        before = timezone.localdate() - timedelta(days=days)
+        before = archive_cutoff(days)
+        count = archive_finished_tasks(owner=request.user, before=before)
         return Response({"ok": True, "count": count, "before": before})
 
 

@@ -8,6 +8,7 @@ from pathlib import Path
 from django.conf import settings
 from django.contrib.auth.models import User
 from django.core.management import call_command
+from django.db.models.query import QuerySet
 from django.utils import timezone
 
 # Third Party
@@ -68,5 +69,29 @@ def test_cron_runs_the_command_daily():
     app = json.loads((Path(settings.BASE_DIR) / "app.json").read_text())
     entries = [c for c in app["cron"] if c["command"].startswith("python manage.py auto_archive")]
     assert len(entries) == 1
-    minute, hour, day, month, weekday = entries[0]["schedule"].split()
-    assert (day, month, weekday) == ("*", "*", "*")
+    assert entries[0]["schedule"] == "17 3 * * *"  # daily at 03:17 UTC
+
+
+@pytest.mark.django_db
+def test_old_done_task_without_completed_is_archived():
+    task = Task.objects.create(owner=User.objects.create_user("ben"), title="Done long ago", state=Task.STATE_DONE)
+    Task.objects.filter(pk=task.pk).update(last_updated=timezone.now() - datetime.timedelta(days=10))
+    assert archive_finished_tasks(3) == 1
+    assert _archived(task)
+
+
+@pytest.mark.django_db
+def test_task_finished_recently_by_the_time_it_is_locked_is_skipped(monkeypatch):
+    # Picked as a candidate, then marked done again just now, before the job locks it
+    task = _finished(User.objects.create_user("ben"), "Old", 10)
+    real_values_list = QuerySet.values_list
+
+    def candidates_then_update(self, *args, **kwargs):
+        pks = list(real_values_list(self, *args, **kwargs))
+        Task.objects.filter(pk=task.pk).update(completed=timezone.now())
+        return pks
+
+    monkeypatch.setattr(QuerySet, "values_list", candidates_then_update)
+    assert archive_finished_tasks(3) == 0
+    monkeypatch.undo()
+    assert not _archived(task)
