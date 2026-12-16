@@ -1,0 +1,27 @@
+"""Background jobs for tasks.
+
+Plain functions for now, run by management commands from Dokku cron (app.json). To move one to
+Django's tasks framework later, decorate it with ``@django.tasks.task`` and have the command (or
+whatever schedules it) call ``.enqueue()`` instead of calling it directly.
+"""
+
+# Standard Library
+from datetime import timedelta
+
+# Django
+from django.utils import timezone
+
+# Locals
+from .models import Task
+
+DEFAULT_ARCHIVE_AFTER_DAYS = 3
+
+
+def archive_finished_tasks(days: int = DEFAULT_ARCHIVE_AFTER_DAYS, owner=None) -> int:
+    """Archive done and cancelled tasks finished at least ``days`` days ago; everyone's unless ``owner`` is given.
+
+    Returns how many tasks were archived.
+    """
+    if days < 0:
+        raise ValueError("days can't be negative")
+    return Task.auto_archive(timezone.localdate() - timedelta(days=days), owner=owner)

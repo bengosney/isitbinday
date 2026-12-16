@@ -1,19 +1,23 @@
 {
     "healthchecks": {
-      "web": [
-          {
-              "type":        "startup",
-              "name":        "web check",
-              "description": "Checking if the app is running",
-              "path":        "/health",
-              "attempts": 3
-          }
-      ]
+        "web": [
+            {
+                "type": "startup",
+                "name": "web check",
+                "description": "Checking if the app is running",
+                "path": "/health",
+                "attempts": 3
+            }
+        ]
     },
     "cron": [
-    {
-      "command": "python manage.py couchsync",
-      "schedule": "@hourly"
-    }
-  ]
-  }
+        {
+            "command": "python manage.py couchsync",
+            "schedule": "@hourly"
+        },
+        {
+            "command": "python manage.py auto_archive --days 3",
+            "schedule": "17 3 * * *"
+        }
+    ]
+}
