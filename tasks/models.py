@@ -102,9 +102,18 @@ class Task(StateMixin, OwnedTimeStampedModel, SaveContextManagerMixin):
     )  # type: ignore
 
     position = models.PositiveIntegerField(default=0, blank=False, null=False)
+    # Set by API clients that may retry a create, so the retry finds the first task instead of adding another
+    request_id = models.CharField(_("Request ID"), max_length=64, blank=True, default="", editable=False)
 
     class Meta:
         ordering = ["position"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["owner", "request_id"],
+                condition=~Q(request_id=""),
+                name="unique_task_request_id_per_owner",
+            ),
+        ]
 
     STATE_TRANSITIONS = ["todo", "do", "done", "cancel"]
 

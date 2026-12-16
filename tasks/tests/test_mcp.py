@@ -174,3 +174,45 @@ def test_next_task_is_the_copy_done_created(tools, user):
     assert copy.title == "Bins"
     assert copy.repeats == "1 week"
     assert Task.objects.filter(title="Bins").count() == 2
+
+
+@pytest.mark.django_db
+def test_create_retry_with_request_id_returns_the_same_task(tools):
+    first = tools.create_task("Bins", request_id="abc-123")
+    again = tools.create_task("Bins", request_id="abc-123")
+    assert again["id"] == first["id"]
+    assert Task.objects.count() == 1
+    assert tools.create_task("Bins", request_id="def-456")["id"] != first["id"]
+    assert tools.create_task("Bins")["id"] != first["id"]  # no request_id: always a new task
+    assert Task.objects.count() == 3
+
+
+@pytest.mark.django_db
+def test_request_ids_are_per_user(tools):
+    tools.create_task("Bins", request_id="abc-123")
+    other = TaskTools(request=SimpleNamespace(user=User.objects.create_user("other", password="pw")))
+    assert other.create_task("Hoover", request_id="abc-123")["title"] == "Hoover"
+
+
+@pytest.mark.django_db
+def test_create_retry_race_returns_the_winner(tools, user):
+    winner = Task.objects.create(owner=user, title="Bins", request_id="abc-123")
+    # The lookup missed it (the other request hadn't committed yet), so the insert collides
+    with pytest.MonkeyPatch.context() as mp:
+        real_filter = Task.objects.for_user(user).filter
+        calls = []
+
+        def filter_once_empty(*args, **kwargs):
+            calls.append(kwargs)
+            qs = real_filter(*args, **kwargs)
+            return qs.none() if len(calls) == 1 else qs
+
+        mp.setattr("tasks.mcp.Task.objects.for_user", lambda u: SimpleNamespace(filter=filter_once_empty))
+        assert tools.create_task("Bins", request_id="abc-123")["id"] == winner.pk
+
+
+@pytest.mark.django_db
+def test_repeat_copies_do_not_inherit_request_id(tools):
+    task = tools.create_task("Bins", repeats="1 week", request_id="abc-123")
+    next_task = tools.change_task_state(task["id"], "done")["next_task"]
+    assert Task.objects.get(pk=next_task["id"]).request_id == ""

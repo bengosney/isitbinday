@@ -4,6 +4,7 @@ from typing import Literal
 
 # Django
 from django.core.exceptions import ValidationError
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 # Third Party
@@ -128,6 +129,7 @@ class TaskTools(MCPToolset):
         effort: int = 0,
         show_after: str = "",
         blocked_by: int = 0,
+        request_id: str = "",
     ) -> dict:
         """Add a task to my list.
 
@@ -135,10 +137,20 @@ class TaskTools(MCPToolset):
         repeats is the gap after completing it before it comes back, like "3 days", "2 weeks" or
         "1 month". It's counted from when the task is done, not from a fixed schedule.
         blocked_by is the id of another of my tasks that has to be done first.
+        request_id: make up a unique value (e.g. a UUID) for each new task. If you retry the same
+        create with the same request_id, you get the task that was already made instead of a duplicate.
         """
+        user = self._user()
+        request_id = request_id.strip()
+        if len(request_id) > 64:
+            raise ValueError("request_id can be at most 64 characters")
+        if request_id and (existing := Task.objects.for_user(user).filter(request_id=request_id).first()):
+            return _task_data(existing)
+
         _check_repeats(repeats)
         task = Task(
-            owner=self._user(),
+            owner=user,
+            request_id=request_id,
             title=_clean_title(title),
             due_date=_parse_date(due_date, "due_date"),
             repeats=repeats.strip(),
@@ -147,7 +159,14 @@ class TaskTools(MCPToolset):
         )
         if show_after:
             task.show_after = _parse_date(show_after, "show_after")
-        task.save()
+        try:
+            with transaction.atomic():
+                task.save()
+        except IntegrityError:
+            # A retry with the same request_id raced us and won
+            if request_id and (existing := Task.objects.for_user(user).filter(request_id=request_id).first()):
+                return _task_data(existing)
+            raise
         return _task_data(task)
 
     def update_task(
