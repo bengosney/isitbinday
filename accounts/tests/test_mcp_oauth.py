@@ -216,6 +216,8 @@ def test_login_page_renders(settings):
     assert response.status_code == 200
     assert b"fake-client-id" in response.content
     assert b"accounts.google.com/gsi/client" in response.content
+    # Google's popup can't hand the sign-in back under Django's default same-origin policy
+    assert response["Cross-Origin-Opener-Policy"] == "same-origin-allow-popups"
 
 
 @pytest.mark.django_db

@@ -151,6 +151,14 @@ class LoginView(auth_views.LoginView):
         context["google_client_id"] = settings.GOOGLE_OAUTH_CLIENT_ID
         return context
 
+    def dispatch(self, request, *args, **kwargs):
+        response = super().dispatch(request, *args, **kwargs)
+        # Google's sign-in popup has to report back to this page. Django's default
+        # Cross-Origin-Opener-Policy (same-origin) cuts that link, so the popup ends on a
+        # blank page. SecurityMiddleware only sets the header when it isn't already there.
+        response.headers["Cross-Origin-Opener-Policy"] = "same-origin-allow-popups"
+        return response
+
 
 class GoogleSessionLogin(View):
     """Exchange a Google ID token from the sign-in page for a Django session."""
