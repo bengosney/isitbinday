@@ -223,13 +223,23 @@ def test_details(tools):
     task = tools.create_task(
         "Look at oxyde", details="https://github.com/mr-fatalyst/oxyde - async ORM, compare with Django"
     )
-    assert tools.get_task(task["id"])["details"].startswith("https://github.com")
+    tools.create_task("Bins", details="Green bin")
+    assert Task.objects.get(pk=task["id"]).details.startswith("https://github.com")
     assert [t["id"] for t in tools.list_tasks(search="async ORM")] == [task["id"]]
-    assert tools.update_task(task["id"], details="")["details"] == ""
+    tools.update_task(task["id"], details="")
+    assert Task.objects.get(pk=task["id"]).details == ""
+
+
+@pytest.mark.django_db
+def test_details_keeps_argument_order(tools):
+    # details was added last, so positional callers of the older signature still line up
+    task = tools.create_task("Bins", "2026-12-20")
+    assert task["due_date"] == "2026-12-20"
+    assert task["details"] == ""
 
 
 @pytest.mark.django_db
 def test_repeat_copy_keeps_details(tools):
     task = tools.create_task("Bins", details="Green bin and black bin", repeats="1 week")
     next_task = tools.change_task_state(task["id"], "done")["next_task"]
-    assert next_task["details"] == "Green bin and black bin"
+    assert Task.objects.get(pk=next_task["id"]).details == "Green bin and black bin"

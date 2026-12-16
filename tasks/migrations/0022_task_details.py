@@ -13,6 +13,8 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name="task",
             name="details",
-            field=models.TextField(blank=True, default="", verbose_name="Details"),
+            # A database default as well, so web workers still on the old code can keep creating tasks
+            # while the release runs
+            field=models.TextField(blank=True, db_default="", default="", verbose_name="Details"),
         ),
     ]

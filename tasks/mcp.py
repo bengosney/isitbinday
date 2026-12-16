@@ -126,13 +126,13 @@ class TaskTools(MCPToolset):
     def create_task(
         self,
         title: str,
-        details: str = "",
         due_date: str = "",
         repeats: str = "",
         effort: int = 0,
         show_after: str = "",
         blocked_by: int = 0,
         request_id: str = "",
+        details: str = "",
     ) -> dict:
         """Add a task to my list.
 
@@ -178,12 +178,12 @@ class TaskTools(MCPToolset):
         self,
         task_id: int,
         title: str | None = None,
-        details: str | None = None,
         due_date: str | None = None,
         repeats: str | None = None,
         effort: int | None = None,
         show_after: str | None = None,
         blocked_by: int | None = None,
+        details: str | None = None,
     ) -> dict:
         """Change details of one of my tasks. Leave out anything that shouldn't change.
 
