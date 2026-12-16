@@ -150,8 +150,17 @@ class Task(StateMixin, OwnedTimeStampedModel, SaveContextManagerMixin):
         return task, getattr(task, "next_task", None)
 
     @classmethod
-    def auto_archive(cls, before):
-        tasks = cls.objects.filter((Q(state=cls.STATE_DONE) | Q(state=cls.STATE_CANCELED)) & Q(completed__lte=before))
+    def auto_archive(cls, before, owner=None):
+        """Archive done and cancelled tasks finished on or before ``before``; only ``owner``'s if given.
+
+        Tasks cancelled before cancel() recorded ``completed`` fall back to when they were last updated.
+        """
+        finished = Q(state__in=[cls.STATE_DONE, cls.STATE_CANCELED], completed__lte=before) | Q(
+            state=cls.STATE_CANCELED, completed__isnull=True, last_updated__lte=before
+        )
+        tasks = cls.objects.filter(finished).exclude(archived=cls.ARCHIVE_STATE_ARCHIVED)
+        if owner is not None:
+            tasks = tasks.filter(owner=owner)
 
         for task in tasks:
             with suppress(TransitionNotAllowed):
@@ -201,7 +210,7 @@ class Task(StateMixin, OwnedTimeStampedModel, SaveContextManagerMixin):
         target=STATE_CANCELED,
     )
     def cancel(self):
-        pass
+        self.completed = timezone.now()
 
     @transition(
         field=archived,

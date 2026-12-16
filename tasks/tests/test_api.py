@@ -1,8 +1,10 @@
 # Standard Library
+import datetime
 
 # Django
 from django.contrib.auth.models import User
 from django.urls import reverse
+from django.utils import timezone
 
 # Third Party
 import pytest
@@ -96,3 +98,38 @@ def test_archived_list_only_has_archived_tasks(api_client, user):
     response = api_client.get(reverse("archived-tasks-list"))
     assert response.status_code == 200
     assert [t["title"] for t in response.json()["results"]] == ["Archived"]
+
+
+@pytest.mark.parametrize("method", ["get", "post"])
+def test_auto_archive_only_touches_my_tasks(api_client, user, method):
+    long_ago = timezone.now() - datetime.timedelta(days=10)
+    mine = Task.objects.create(owner=user, title="Mine", state=Task.STATE_DONE, completed=long_ago)
+    other = User.objects.create_user("other", password="pw")
+    theirs = Task.objects.create(owner=other, title="Theirs", state=Task.STATE_DONE, completed=long_ago)
+
+    response = getattr(api_client, method)(reverse("task-auto-archive"))
+    assert response.status_code == 200
+    assert response.json()["count"] == 1
+    assert Task.objects.get(pk=mine.pk).archived == Task.ARCHIVE_STATE_ARCHIVED
+    assert Task.objects.get(pk=theirs.pk).archived == Task.ARCHIVE_STATE_ACTIVE
+
+
+@pytest.mark.django_db
+def test_cancelled_tasks_get_auto_archived(user):
+    task = Task.objects.create(owner=user, title="Nope")
+    task.cancel()
+    task.save()
+    assert Task.objects.get(pk=task.pk).completed is not None
+
+    Task.auto_archive(timezone.localdate() + datetime.timedelta(days=1), owner=user)
+    assert Task.objects.get(pk=task.pk).archived == Task.ARCHIVE_STATE_ARCHIVED
+
+
+@pytest.mark.django_db
+def test_old_cancelled_tasks_without_completed_get_auto_archived(user):
+    # Cancelled before cancel() set completed
+    task = Task.objects.create(owner=user, title="Old", state=Task.STATE_CANCELED)
+    Task.objects.filter(pk=task.pk).update(last_updated=timezone.now() - datetime.timedelta(days=10))
+
+    Task.auto_archive(timezone.localdate() - datetime.timedelta(days=3), owner=user)
+    assert Task.objects.get(pk=task.pk).archived == Task.ARCHIVE_STATE_ARCHIVED
