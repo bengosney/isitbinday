@@ -2,6 +2,9 @@
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 
+# Django
+from django.utils import timezone
+
 # Third Party
 from rest_framework import mixins, permissions, viewsets
 from rest_framework.decorators import action
@@ -42,6 +45,23 @@ class TaskViewSet(viewsets.ModelViewSet):
             .exclude(archived=Task.ARCHIVE_STATE_ARCHIVED)
             .filter(show_after__lte=datetime.today().date())
         )
+
+    @action(detail=False)
+    def upcoming(self, request):
+        """Tasks hidden until a later date (show_after in the future), soonest first.
+
+        These are mostly the next copies of repeating tasks; the main list leaves them out until their day.
+        """
+        tasks = (
+            Task.objects.for_user(request.user)
+            .exclude(archived=Task.ARCHIVE_STATE_ARCHIVED)
+            .filter(show_after__gt=timezone.localdate())
+            .order_by("show_after", "position", "pk")
+        )
+        page = self.paginate_queryset(tasks)
+        if page is not None:
+            return self.get_paginated_response(self.get_serializer(page, many=True).data)
+        return Response(self.get_serializer(tasks, many=True).data)
 
     @action(detail=True)
     def todo(self, request, pk=None):

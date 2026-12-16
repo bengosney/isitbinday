@@ -82,7 +82,7 @@ class Task(StateMixin, OwnedTimeStampedModel, SaveContextManagerMixin):
     title = models.CharField(_("Title"), max_length=255)
     details = models.TextField(_("Details"), blank=True, default="", db_default="")
     due_date = models.DateField(_("Due Date"), blank=True, null=True, default=None)
-    show_after = models.DateField(_("Show After"), default=timezone.now)
+    show_after = models.DateField(_("Show After"), default=timezone.localdate)
     effort = models.IntegerField(_("Effort"), default=0)
     blocked_by = models.ForeignKey("Task", related_name="blocks", on_delete=models.SET_NULL, null=True, blank=True)
     completed = models.DateTimeField(_("Completed on"), blank=True, null=True)
@@ -212,7 +212,7 @@ class Task(StateMixin, OwnedTimeStampedModel, SaveContextManagerMixin):
                 repeats=self.repeats,
             )
             r = RecurringEvent(now_date=self.completed)
-            next.show_after = r.parse(f"in {self.repeats}")
+            next.show_after = r.parse(f"in {self.repeats}").date()
 
             next.save()
             self.next_task = next
