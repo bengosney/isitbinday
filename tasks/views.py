@@ -137,12 +137,18 @@ class TaskViewSet(viewsets.ModelViewSet):
     def due_date_states(self, request):
         return Response({"states": list(Task.STATES_DUE_DATE_MATTERS)})
 
-    @action(detail=False)
+    # POST is the right method for a change; GET stays for now so existing callers keep working
+    @action(detail=False, methods=["get", "post"])
     def auto_archive(self, request):
-        days = int(request.query_params.get("days", 3))
+        try:
+            days = int(request.query_params.get("days", request.data.get("days", 3)))
+        except TypeError, ValueError:
+            return Response({"days": ["Must be a whole number of days."]}, status=400)
+        if days < 0:
+            return Response({"days": ["Can't be negative."]}, status=400)
         before = date.today() - timedelta(days=days)
 
-        count = Task.auto_archive(before)
+        count = Task.auto_archive(before, owner=request.user)
 
         return Response({"ok": True, "count": count, "before": before})
 
