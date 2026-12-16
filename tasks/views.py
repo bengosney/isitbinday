@@ -1,6 +1,9 @@
 # Standard Library
 from collections import defaultdict
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
+
+# Django
+from django.utils import timezone
 
 # Third Party
 from rest_framework import mixins, permissions, viewsets
@@ -37,11 +40,29 @@ class TaskViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         """This view should return a list of all tasks for the currently
         authenticated user."""
-        return (
-            Task.objects.for_user(self.request.user)
+        tasks = Task.objects.for_user(self.request.user).exclude(archived=Task.ARCHIVE_STATE_ARCHIVED)
+        if self.action == "list":
+            # Hide tasks until their show_after day in the list, but let them be fetched, edited and
+            # moved by id (e.g. from the upcoming list)
+            tasks = tasks.filter(show_after__lte=timezone.localdate())
+        return tasks
+
+    @action(detail=False)
+    def upcoming(self, request):
+        """Tasks hidden until a later date (show_after in the future), soonest first.
+
+        These are mostly the next copies of repeating tasks; the main list leaves them out until their day.
+        """
+        tasks = (
+            Task.objects.for_user(request.user)
             .exclude(archived=Task.ARCHIVE_STATE_ARCHIVED)
-            .filter(show_after__lte=datetime.today().date())
+            .filter(show_after__gt=timezone.localdate())
+            .order_by("show_after", "position", "pk")
         )
+        page = self.paginate_queryset(tasks)
+        if page is not None:
+            return self.get_paginated_response(self.get_serializer(page, many=True).data)
+        return Response(self.get_serializer(tasks, many=True).data)
 
     @action(detail=True)
     def todo(self, request, pk=None):

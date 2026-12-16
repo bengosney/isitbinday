@@ -178,3 +178,54 @@ def test_task_details_via_api(api_client):
     task = response.json()
     assert task["details"] == "Green and black"
     assert api_client.post(reverse("task-list"), {"title": "No details"}, format="json").json()["details"] == ""
+
+
+@pytest.mark.django_db
+def test_upcoming_lists_tasks_hidden_until_later(api_client, user):
+    today = timezone.localdate()
+    Task.objects.create(owner=user, title="Today", show_after=today)
+    Task.objects.create(owner=user, title="Next week", show_after=today + datetime.timedelta(days=7))
+    Task.objects.create(owner=user, title="Tomorrow", show_after=today + datetime.timedelta(days=1))
+    Task.objects.create(
+        owner=user,
+        title="Archived later",
+        show_after=today + datetime.timedelta(days=2),
+        state=Task.STATE_DONE,
+        archived=Task.ARCHIVE_STATE_ARCHIVED,
+    )
+    other = User.objects.create_user("other", password="pw")
+    Task.objects.create(owner=other, title="Not mine", show_after=today + datetime.timedelta(days=1))
+
+    response = api_client.get(reverse("task-upcoming"))
+    assert response.status_code == 200
+    results = response.json()["results"]
+    assert [t["title"] for t in results] == ["Tomorrow", "Next week"]
+    assert results[0]["show_after"] == (today + datetime.timedelta(days=1)).isoformat()
+    # ...and the main list still leaves them out
+    assert [t["title"] for t in api_client.get(reverse("task-list")).json()["results"]] == ["Today"]
+
+
+@pytest.mark.django_db
+def test_repeat_copy_shows_up_in_upcoming(api_client):
+    task = api_client.post(reverse("task-list"), {"title": "Bins", "repeats": "2 weeks"}, format="json").json()
+    api_client.get(reverse("task-done", args=[task["id"]]))
+    upcoming = api_client.get(reverse("task-upcoming")).json()["results"]
+    assert [t["title"] for t in upcoming] == ["Bins"]
+    assert upcoming[0]["id"] != task["id"]
+
+
+@pytest.mark.django_db
+def test_show_after_can_be_set(api_client):
+    later = (timezone.localdate() + datetime.timedelta(days=3)).isoformat()
+    task = api_client.post(reverse("task-list"), {"title": "Later", "show_after": later}, format="json").json()
+    assert task["show_after"] == later
+
+
+@pytest.mark.django_db
+def test_upcoming_task_can_be_fetched_and_edited(api_client, user):
+    later = Task.objects.create(owner=user, title="Later", show_after=timezone.localdate() + datetime.timedelta(days=5))
+    detail = reverse("task-detail", args=[later.pk])
+    assert api_client.get(detail).status_code == 200
+    assert api_client.patch(detail, {"title": "Later still"}, format="json").status_code == 200
+    assert api_client.get(reverse("task-do", args=[later.pk])).status_code == 200
+    assert [t["title"] for t in api_client.get(reverse("task-list")).json()["results"]] == []

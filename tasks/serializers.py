@@ -23,6 +23,7 @@ class TaskSerializer(serializers.HyperlinkedModelSerializer):
             "position",
             "completed",
             "repeats",
+            "show_after",
             "previous_state",
         ]
 

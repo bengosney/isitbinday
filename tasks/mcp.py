@@ -59,7 +59,7 @@ def _clean_title(title: str) -> str:
 
 
 def _as_date(value):
-    """show_after defaults to a datetime (timezone.now) until the row is reloaded."""
+    """Format a date (or a datetime, as a local date) as YYYY-MM-DD."""
     if isinstance(value, datetime):
         value = timezone.localtime(value).date() if timezone.is_aware(value) else value.date()
     return value.isoformat() if value else None
