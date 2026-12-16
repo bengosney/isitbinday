@@ -1,5 +1,6 @@
 # Django
-from django.db import models
+from django.db import models, transaction
+from django.utils import timezone
 from django.urls import reverse
 from django.utils.translation import gettext as _
 
@@ -78,6 +79,17 @@ class Recipe(OwnedTimeStampedModel):
 
     def get_update_url(self):
         return reverse("recipes_recipe_update", args=(self.pk,))
+
+    def move_to_owner(self, owner) -> None:
+        """Give this recipe, its ingredients, steps and units to another user."""
+        with transaction.atomic():
+            self.owner = owner
+            self.save(update_fields=["owner", "last_updated"])
+            for ingredient in self.ingredients.select_related("unit"):
+                ingredient.unit, _ = Unit.objects.get_or_create(owner=owner, name=ingredient.unit.name)
+                ingredient.owner = owner
+                ingredient.save(update_fields=["owner", "unit", "last_updated"])
+            self.steps.update(owner=owner, last_updated=timezone.now())
 
 
 class Unit(OwnedTimeStampedModel):

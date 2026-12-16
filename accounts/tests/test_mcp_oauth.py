@@ -221,6 +221,7 @@ def test_login_page_renders(settings):
 @pytest.mark.django_db
 def test_google_session_login(settings):
     settings.GOOGLE_OAUTH_CLIENT_ID = "fake-client-id"
+    user = get_user_model().objects.create_user("cook", email="cook@example.com", password="pw")
     client = Client()
     idinfo = {"email": "cook@example.com", "email_verified": True, "given_name": "C", "family_name": "Ook"}
     with (
@@ -235,12 +236,13 @@ def test_google_session_login(settings):
     assert verify.call_args.kwargs["audience"] == "fake-client-id"
     assert response.status_code == 200
     assert response.json()["next"] == "/o/authorize/?client_id=x"
-    assert client.session["_auth_user_id"] == str(get_user_model().objects.get(email="cook@example.com").pk)
+    assert client.session["_auth_user_id"] == str(user.pk)
 
 
 @pytest.mark.django_db
 def test_google_session_login_ignores_offsite_next(settings):
     settings.GOOGLE_OAUTH_CLIENT_ID = "fake-client-id"
+    get_user_model().objects.create_user("cook", email="cook@example.com", password="pw")
     with (
         mock.patch(
             "accounts.views.id_token.verify_oauth2_token",
@@ -295,3 +297,71 @@ def test_google_session_login_google_unreachable(settings):
     with mock.patch("accounts.views.id_token.verify_oauth2_token", side_effect=TransportError("down")):
         response = client.post(reverse("accounts:google-session-login"), {"credential": "token"})
     assert response.status_code == 503
+
+
+def _google_session_login(settings, email, client=None):
+    settings.GOOGLE_OAUTH_CLIENT_ID = "fake-client-id"
+    client = client or Client()
+    with (
+        mock.patch(
+            "accounts.views.id_token.verify_oauth2_token", return_value={"email": email, "email_verified": True}
+        ),
+        mock.patch("accounts.views.google_requests.Request"),
+    ):
+        response = client.post(reverse("accounts:google-session-login"), {"credential": "token"})
+    return client, response
+
+
+@pytest.mark.django_db
+def test_google_session_login_never_creates_accounts(settings):
+    get_user_model().objects.create_user("ben", email="ben@example.com", password="pw")
+    client, response = _google_session_login(settings, "someone-else@gmail.com")
+    assert response.status_code == 403
+    assert "_auth_user_id" not in client.session
+    assert get_user_model().objects.count() == 1
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "stored, google",
+    [
+        ({"email": "ben@googlemail.com"}, "ben@gmail.com"),
+        ({"email": "ben@gmail.com"}, "ben@googlemail.com"),
+        ({"email": "Ben@Example.com"}, "ben@example.com"),
+    ],
+    ids=["gmail-to-googlemail", "googlemail-to-gmail", "case"],
+)
+def test_google_session_login_finds_existing_account(settings, stored, google):
+    user = get_user_model().objects.create_user("ben", email=stored["email"], password="pw")
+    client, response = _google_session_login(settings, google)
+    assert response.status_code == 200, response.content
+    assert client.session["_auth_user_id"] == str(user.pk)
+    assert get_user_model().objects.count() == 1
+
+
+@pytest.mark.django_db
+def test_google_session_login_rejects_inactive_account(settings):
+    user = get_user_model().objects.create_user("ben", email="ben@example.com", password="pw", is_active=False)
+    client, response = _google_session_login(settings, "ben@example.com")
+    assert response.status_code == 403
+    assert "_auth_user_id" not in client.session
+    user.refresh_from_db()
+    assert not user.is_active
+
+
+@pytest.mark.django_db
+def test_google_session_login_prefers_active_account_when_several_match(settings):
+    get_user_model().objects.create_user("old", email="ben@gmail.com", password="pw", is_active=False)
+    active = get_user_model().objects.create_user("ben", email="ben@googlemail.com", password="pw")
+    client, response = _google_session_login(settings, "ben@gmail.com")
+    assert response.status_code == 200
+    assert client.session["_auth_user_id"] == str(active.pk)
+
+
+@pytest.mark.django_db
+def test_google_session_login_ignores_usernames(settings):
+    # Anyone can pick a username that looks like an email; only the email field counts
+    get_user_model().objects.create_user("ben@gmail.com", email="", password="pw")
+    client, response = _google_session_login(settings, "ben@gmail.com")
+    assert response.status_code == 403
+    assert "_auth_user_id" not in client.session
