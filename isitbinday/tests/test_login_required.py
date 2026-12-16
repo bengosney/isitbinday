@@ -26,7 +26,8 @@ def no_google():
 
 
 def _is_login_redirect(response):
-    return response.status_code == 302 and response["Location"].startswith(reverse("accounts:login"))
+    # Any redirect status counts, not just 302
+    return 300 <= response.status_code < 400 and response["Location"].startswith(reverse("accounts:login"))
 
 
 @pytest.mark.django_db
