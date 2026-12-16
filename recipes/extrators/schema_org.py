@@ -5,6 +5,7 @@ from fractions import Fraction
 
 # Django
 from django.contrib.auth.models import User
+from django.db import transaction
 
 # Third Party
 from minestrone import HTML
@@ -18,7 +19,9 @@ class SchemaOrg:
     def __init__(self, owner: User) -> None:
         self.owner = owner
 
+    @transaction.atomic
     def parse(self, raw_html: str, url: str | None = None) -> int:
+        """Save every recipe on the page, or nothing if any part fails."""
         ingredient_regex = re.compile(r"^(([\d\.\/]+)\s*([\w,\.]+))\s+(.+)$")
         default_unit, _ = Unit.objects.get_or_create(owner=self.owner, name="of")
 

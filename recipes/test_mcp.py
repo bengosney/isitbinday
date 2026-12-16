@@ -10,7 +10,7 @@ from rest_framework.test import APIClient
 
 # Locals
 from .mcp import RecipeTools
-from .extrators import SchemaOrg
+from .extrators import SchemaOrg, YoastSchemaGraph
 from .models import Recipe, Unit
 
 
@@ -126,3 +126,24 @@ class CreateRecipeValidationTestCase(TestCase):
             "description": "", "recipeIngredient": ["1 of water"],
             "recipeInstructions": [{"text": "Boil."}]}</script>"""
         self.assertEqual(SchemaOrg(self.user).parse(html, "https://example.com/soup"), 1)
+
+
+class ImportAtomicityTestCase(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user("cook", password="pw")
+
+    def test_schema_org_failure_saves_nothing(self):
+        # No recipeInstructions: the recipe and ingredients are written before the KeyError.
+        html = """<script type="application/ld+json">{"@type": "Recipe", "name": "Soup",
+            "description": "", "recipeIngredient": ["1 of water"]}</script>"""
+        with self.assertRaises(KeyError):
+            SchemaOrg(self.user).parse(html, "https://example.com/soup")
+        self.assertFalse(Recipe.objects.exists())
+        self.assertFalse(Unit.objects.exists())
+
+    def test_yoast_failure_saves_nothing(self):
+        html = """<script type="application/ld+json">{"@graph": [{"@type": "Recipe", "name": "Soup",
+            "recipeIngredient": ["1 of water"], "recipeInstructions": [{"name": "no text"}]}]}</script>"""
+        with self.assertRaises(KeyError):
+            YoastSchemaGraph(self.user).parse(html, "https://example.com/soup")
+        self.assertFalse(Recipe.objects.exists())
