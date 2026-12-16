@@ -11,7 +11,7 @@ pull_request_rules:
   conditions:
   - and:
     - author~=^bengosney$
-    - '#approved-reviews-by > 0'
+    - check-success=Sourcery review
     - '#review-threads-unresolved = 0'
   actions:
     merge:
