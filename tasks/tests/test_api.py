@@ -88,6 +88,7 @@ def test_done_on_repeating_task_via_api_schedules_one_copy(api_client):
 @pytest.mark.django_db
 def test_archived_list_only_has_archived_tasks(api_client, user):
     Task.objects.create(owner=user, title="Active")
+    Task.objects.create(owner=user, title="Done, not archived", state=Task.STATE_DONE)
     Task.objects.create(owner=user, title="Archived", state=Task.STATE_DONE, archived=Task.ARCHIVE_STATE_ARCHIVED)
     other = User.objects.create_user("other", password="pw")
     Task.objects.create(owner=other, title="Not mine", state=Task.STATE_DONE, archived=Task.ARCHIVE_STATE_ARCHIVED)
