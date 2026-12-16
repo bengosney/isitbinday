@@ -1,5 +1,10 @@
 # Django
 from django.conf import settings
+from django.contrib.auth import login
+from django.contrib.auth import views as auth_views
+from django.http import JsonResponse
+from django.utils.http import url_has_allowed_host_and_scheme
+from django.views import View
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import User
 
@@ -14,6 +19,31 @@ from rest_framework_simplejwt.tokens import RefreshToken
 
 # Locals
 from .serializers import AcctivateSerializer, GoogleJWTLoginSerializer, UserSerializer
+
+
+def user_for_google_email(email: str, first_name: str = "", last_name: str = "") -> User:
+    """Find or create the user for a verified Google email address, and make sure they're active."""
+    user_model = get_user_model()
+    try:
+        if not email.endswith("@gmail.com"):
+            raise user_model.DoesNotExist
+        user = user_model.objects.get(email=email.replace("@gmail.com", "@googlemail.com"))
+    except user_model.DoesNotExist:
+        user, _ = user_model.objects.get_or_create(
+            email=email,
+            defaults={
+                "username": email,
+                "first_name": first_name,
+                "last_name": last_name,
+                "is_active": True,
+            },
+        )
+
+    if not user.is_active:
+        user.is_active = True
+        user.save()
+
+    return user
 
 
 class UserCreate(generics.CreateAPIView):
@@ -52,26 +82,7 @@ class GoogleJWTLogin(APIView):
         except Exception as e:
             return Response({"error": f"Invalid token: {e}"}, status=status.HTTP_400_BAD_REQUEST)
 
-        user_model = get_user_model()
-        try:
-            if not email.endswith("@gmail.com"):
-                raise user_model.DoesNotExist
-            user = user_model.objects.get(email=email.replace("@gmail.com", "@googlemail.com"))
-            created = False
-        except user_model.DoesNotExist:
-            user, created = user_model.objects.get_or_create(
-                email=email,
-                defaults={
-                    "username": email,
-                    "first_name": first_name,
-                    "last_name": last_name,
-                    "is_active": True,
-                },
-            )
-
-        if not user.is_active:
-            user.is_active = True
-            user.save()
+        user = user_for_google_email(email, first_name, last_name)
 
         refresh = RefreshToken.for_user(user)
         return Response(
@@ -80,3 +91,42 @@ class GoogleJWTLogin(APIView):
                 "access": str(refresh.access_token),
             }
         )
+
+
+class LoginView(auth_views.LoginView):
+    """Browser sign-in page, used by the OAuth authorize flow (e.g. when connecting Claude)."""
+
+    template_name = "accounts/login.html"
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["google_client_id"] = settings.GOOGLE_OAUTH_CLIENT_ID
+        return context
+
+
+class GoogleSessionLogin(View):
+    """Exchange a Google ID token from the sign-in page for a Django session."""
+
+    def post(self, request):
+        token = request.POST.get("credential", "")
+        try:
+            idinfo = id_token.verify_oauth2_token(
+                token,
+                google_requests.Request(),
+                audience=settings.GOOGLE_OAUTH_CLIENT_ID,
+            )
+        except Exception:
+            return JsonResponse({"error": "Invalid Google sign-in"}, status=400)
+
+        if not idinfo.get("email_verified", True):
+            return JsonResponse({"error": "Google email is not verified"}, status=400)
+
+        user = user_for_google_email(idinfo["email"], idinfo.get("given_name", ""), idinfo.get("family_name", ""))
+        login(request, user, backend="django.contrib.auth.backends.ModelBackend")
+
+        next_url = request.POST.get("next", "")
+        if not url_has_allowed_host_and_scheme(
+            next_url, allowed_hosts={request.get_host()}, require_https=request.is_secure()
+        ):
+            next_url = "/"
+        return JsonResponse({"next": next_url})

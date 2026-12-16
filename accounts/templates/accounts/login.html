@@ -1,0 +1,55 @@
+{% extends "auth_base.html" %}
+
+{% block title %}Sign in{% endblock %}
+
+{% block content %}
+  <h1>Sign in to Is it bin day</h1>
+
+  {% if google_client_id %}
+    <p id="google-error" class="error" hidden></p>
+    <div id="g_id_onload"
+         data-client_id="{{ google_client_id }}"
+         data-callback="onGoogleSignIn"
+         data-auto_prompt="false"></div>
+    <div class="g_id_signin" data-type="standard" data-width="320"></div>
+    <p class="or">or</p>
+  {% endif %}
+
+  {% if form.errors %}<p class="error">That username and password didn't match.</p>{% endif %}
+  <form method="post">
+    {% csrf_token %}
+    <label>Username {{ form.username }}</label>
+    <label>Password {{ form.password }}</label>
+    <input type="hidden" name="next" value="{{ next }}">
+    <button type="submit">Sign in</button>
+  </form>
+{% endblock %}
+
+{% block scripts %}
+
+{% if google_client_id %}
+{{ next|json_script:"next-url" }}
+<script>
+  async function onGoogleSignIn(response) {
+    const error = document.getElementById("google-error");
+    const body = new URLSearchParams({
+      credential: response.credential,
+      next: JSON.parse(document.getElementById("next-url").textContent) || "",
+    });
+    const res = await fetch("{% url 'accounts:google-session-login' %}", {
+      method: "POST",
+      headers: { "X-CSRFToken": document.querySelector("[name=csrfmiddlewaretoken]").value },
+      body,
+    });
+    const data = await res.json();
+    if (res.ok) {
+      window.location = data.next;
+    } else {
+      error.textContent = data.error || "Google sign-in failed";
+      error.hidden = false;
+    }
+  }
+</script>
+<script src="https://accounts.google.com/gsi/client" async></script>
+{% endif %}
+{% endblock %}
