@@ -15,9 +15,19 @@ from django_extensions.db.fields import AutoSlugField
 from utils.models import OwnedTimeStampedModel
 
 
-def _next_position(related) -> int:
-    """Put a row added on its own (e.g. through the ingredient or step endpoints) at the end."""
-    return (related.aggregate(m=models.Max("position"))["m"] or 0) + 1
+def _save_at_end(row, related_name, save, *args, **kwargs):
+    """Save a row added on its own (e.g. through the ingredient or step endpoints) at the end of its list.
+
+    The recipe row is locked first (the same lock save_recipe takes when it replaces a list), so two
+    rows added at once can't get the same position or land in the middle of a replacement.
+    """
+    if not (row._state.adding and not row.position and row.recipe_id):
+        return save(*args, **kwargs)
+    with transaction.atomic():
+        Recipe.objects.select_for_update().filter(pk=row.recipe_id).exists()
+        siblings = getattr(Recipe(pk=row.recipe_id), related_name)
+        row.position = (siblings.aggregate(m=models.Max("position"))["m"] or 0) + 1
+        return save(*args, **kwargs)
 
 
 class Ingredient(OwnedTimeStampedModel):
@@ -32,9 +42,7 @@ class Ingredient(OwnedTimeStampedModel):
         ordering = ["position", "pk"]
 
     def save(self, *args, **kwargs):
-        if self._state.adding and not self.position and self.recipe_id:
-            self.position = _next_position(self.recipe.ingredients)
-        super().save(*args, **kwargs)
+        return _save_at_end(self, "ingredients", super().save, *args, **kwargs)
 
     def __str__(self):
         return str(self.name)
@@ -177,9 +185,7 @@ class Step(OwnedTimeStampedModel):
         ordering = ["position", "pk"]
 
     def save(self, *args, **kwargs):
-        if self._state.adding and not self.position and self.recipe_id:
-            self.position = _next_position(self.recipe.steps)
-        super().save(*args, **kwargs)
+        return _save_at_end(self, "steps", super().save, *args, **kwargs)
 
     def __str__(self):
         return str(self.pk)

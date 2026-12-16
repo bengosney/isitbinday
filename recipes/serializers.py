@@ -1,5 +1,9 @@
 # Standard Library
+from contextlib import contextmanager
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+
+# Django
+from django.db import IntegrityError
 
 # Third Party
 from rest_framework import serializers
@@ -21,6 +25,8 @@ class BaseSerializerMeta:
 class IngredientSerializer(serializers.ModelSerializer):
     class Meta(BaseSerializerMeta):
         model = models.Ingredient
+        # New rows go at the end; reorder by writing the recipe's ingredients list
+        read_only_fields = (*BaseSerializerMeta.read_only_fields, "position")
 
     quantity_unit = serializers.CharField(read_only=True)
     quantity_metric = serializers.FloatField(read_only=True)
@@ -35,6 +41,8 @@ class UnitSerializer(serializers.ModelSerializer):
 class StepSerializer(serializers.ModelSerializer):
     class Meta(BaseSerializerMeta):
         model = models.Step
+        # New rows go at the end; reorder by writing the recipe's steps list
+        read_only_fields = (*BaseSerializerMeta.read_only_fields, "position")
 
 
 class RoundedDecimalField(serializers.DecimalField):
@@ -47,7 +55,11 @@ class RoundedDecimalField(serializers.DecimalField):
             self.fail("invalid")
         if not value.is_finite():
             self.fail("invalid")
-        return super().to_internal_value(value.quantize(Decimal(1).scaleb(-self.decimal_places), ROUND_HALF_UP))
+        try:
+            value = value.quantize(Decimal(1).scaleb(-self.decimal_places), ROUND_HALF_UP)
+        except InvalidOperation:
+            self.fail("max_digits", max_digits=self.max_digits)
+        return super().to_internal_value(value)
 
 
 class RecipeIngredientSerializer(serializers.ModelSerializer):
@@ -65,8 +77,11 @@ class RecipeIngredientSerializer(serializers.ModelSerializer):
             "quantity_unit",
             "quantity_metric",
             "quantity_metric_unit",
+            "recipe",
+            "created",
+            "last_updated",
         ]
-        read_only_fields = ["id", "unit", "position"]
+        read_only_fields = ["id", "unit", "position", "recipe", "created", "last_updated"]
 
     unit_name = serializers.CharField(source="unit.name", required=False, default=DEFAULT_UNIT, max_length=127)
     quantity = RoundedDecimalField(max_digits=10, decimal_places=2)
@@ -78,8 +93,8 @@ class RecipeIngredientSerializer(serializers.ModelSerializer):
 class RecipeStepSerializer(serializers.ModelSerializer):
     class Meta:
         model = models.Step
-        fields = ["id", "description", "position"]
-        read_only_fields = ["id", "position"]
+        fields = ["id", "description", "position", "recipe", "created", "last_updated"]
+        read_only_fields = ["id", "position", "recipe", "created", "last_updated"]
 
 
 class RecipeListSerializer(serializers.ModelSerializer):
@@ -89,6 +104,15 @@ class RecipeListSerializer(serializers.ModelSerializer):
         model = models.Recipe
         fields = ["id", "name", "slug", "description", "time", "link", "created", "last_updated"]
         read_only_fields = fields
+
+
+@contextmanager
+def _name_clash_is_a_validation_error():
+    """validate_name checks for a clash, but another request can save the same name in between."""
+    try:
+        yield
+    except IntegrityError as e:
+        raise serializers.ValidationError({"name": ["You already have a recipe with this name."]}) from e
 
 
 class RecipeSerializer(serializers.ModelSerializer):
@@ -125,11 +149,13 @@ class RecipeSerializer(serializers.ModelSerializer):
     def create(self, validated_data):
         owner = validated_data.pop("owner")
         ingredients, steps = self._lists(validated_data)
-        return save_recipe(owner, ingredients=ingredients or [], steps=steps or [], **validated_data)
+        with _name_clash_is_a_validation_error():
+            return save_recipe(owner, ingredients=ingredients or [], steps=steps or [], **validated_data)
 
     def update(self, instance, validated_data):
         ingredients, steps = self._lists(validated_data)
-        return save_recipe(instance.owner, recipe=instance, ingredients=ingredients, steps=steps, **validated_data)
+        with _name_clash_is_a_validation_error():
+            return save_recipe(instance.owner, recipe=instance, ingredients=ingredients, steps=steps, **validated_data)
 
 
 class RecipeURLSerializer(serializers.Serializer):

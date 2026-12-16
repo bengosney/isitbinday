@@ -238,3 +238,57 @@ def test_list_only_mine(client):
     other = APIClient()
     other.force_authenticate(User.objects.create_user("other", password="pw"))
     assert other.get(reverse("recipe-list")).json()["results"] == []
+
+
+@pytest.mark.django_db
+def test_name_clash_found_at_save_is_still_a_400(client, monkeypatch):
+    # Another request saves the same name between validation and the insert
+    _create(client)
+    monkeypatch.setattr("recipes.serializers.RecipeSerializer.validate_name", lambda self, value: value)
+    response = client.post(reverse("recipe-list"), TOAST, format="json")
+    assert response.status_code == 400
+    assert "name" in response.json()
+
+
+@pytest.mark.django_db
+def test_import_race_updates_the_winner(user, monkeypatch):
+    # The other import created "Soup" after our lookup but before our insert
+    SchemaOrg(user).parse(_page(["1 l water"], ["Boil."]), "https://e.com/x")
+    real_filter = Recipe.objects.filter
+    monkeypatch.setattr(
+        "recipes.services.Recipe.objects.filter",
+        lambda *a, **k: real_filter(*a, **k).none() if k.get("name") == "Soup" else real_filter(*a, **k),
+    )
+    SchemaOrg(user).parse(_page(["2 l water"], ["Boil.", "Season."]), "https://e.com/x")
+    recipe = Recipe.objects.get(name="Soup")
+    assert [s.description for s in recipe.steps.all()] == ["Boil.", "Season."]
+    assert Recipe.objects.count() == 1
+
+
+@pytest.mark.django_db
+def test_huge_quantity_is_a_400(client):
+    response = client.post(
+        reverse("recipe-list"),
+        {**TOAST, "ingredients": [{"name": "flour", "quantity": "1e40"}]},
+        format="json",
+    )
+    assert response.status_code == 400
+    assert "ingredients" in response.json()
+
+
+@pytest.mark.django_db
+def test_step_endpoint_ignores_position(client, user):
+    recipe = Recipe.objects.create(owner=user, name="Toast")
+    client.post(reverse("step-list"), {"recipe": recipe.pk, "description": "First."}, format="json")
+    response = client.post(
+        reverse("step-list"), {"recipe": recipe.pk, "description": "Second.", "position": 1}, format="json"
+    )
+    assert response.status_code == 201
+    assert [(s.description, s.position) for s in recipe.steps.all()] == [("First.", 1), ("Second.", 2)]
+
+
+@pytest.mark.django_db
+def test_detail_children_keep_their_old_fields(client):
+    data = client.get(_detail(_create(client)["slug"])).json()
+    for row in data["ingredients"] + data["steps"]:
+        assert {"id", "recipe", "created", "last_updated", "position"} <= set(row)

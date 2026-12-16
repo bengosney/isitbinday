@@ -6,7 +6,7 @@ from datetime import timedelta
 from decimal import Decimal
 
 # Django
-from django.db import transaction
+from django.db import IntegrityError, transaction
 
 # Locals
 from .models import Ingredient, Recipe, Step, Unit
@@ -90,14 +90,13 @@ def save_recipe(
 
 def save_imported_recipe(owner, *, name, description, time, link, ingredients, steps) -> Recipe:
     """Save a recipe read from a web page. Importing the same name again replaces it, lists and all."""
+    fields = {"name": name, "description": description, "time": time, "link": link}
     existing = Recipe.objects.filter(owner=owner, name=name).first()
-    return save_recipe(
-        owner,
-        recipe=existing,
-        name=name,
-        description=description,
-        time=time,
-        link=link,
-        ingredients=ingredients,
-        steps=steps,
-    )
+    if existing is None:
+        try:
+            with transaction.atomic():
+                return save_recipe(owner, ingredients=ingredients, steps=steps, **fields)
+        except IntegrityError:
+            # Another import of the same recipe got there first; update that one instead
+            existing = Recipe.objects.get(owner=owner, name=name)
+    return save_recipe(owner, recipe=existing, ingredients=ingredients, steps=steps, **fields)
