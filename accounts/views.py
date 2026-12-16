@@ -4,8 +4,10 @@ import logging
 # Django
 from django.conf import settings
 from django.contrib.auth import login
+from django.contrib.auth.decorators import login_not_required
 from django.contrib.auth import views as auth_views
 from django.http import JsonResponse
+from django.utils.decorators import method_decorator
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views import View
 from django.contrib.auth import get_user_model
@@ -141,6 +143,8 @@ class GoogleJWTLogin(APIView):
         )
 
 
+# Our dispatch() override hides the login_not_required mark Django puts on LoginView's own
+@method_decorator(login_not_required, name="dispatch")
 class LoginView(auth_views.LoginView):
     """Browser sign-in page, used by the OAuth authorize flow (e.g. when connecting Claude)."""
 
@@ -160,6 +164,7 @@ class LoginView(auth_views.LoginView):
         return response
 
 
+@method_decorator(login_not_required, name="dispatch")
 class GoogleSessionLogin(View):
     """Exchange a Google ID token from the sign-in page for a Django session."""
 

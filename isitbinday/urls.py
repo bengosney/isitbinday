@@ -1,5 +1,6 @@
 # Django
 from django.contrib import admin
+from django.contrib.auth.decorators import login_not_required
 from django.http import HttpResponse
 from django.urls import include, path
 from django.views.generic import TemplateView
@@ -40,5 +41,5 @@ urlpatterns = [
     ),
     path("swagger/", TemplateView.as_view(template_name="swagger-ui.html", extra_context=context), name="swagger-ui"),
     path("redoc/", TemplateView.as_view(template_name="redoc.html", extra_context=context), name="redoc"),
-    path("", lambda request: HttpResponse("Health: OK")),
+    path("", login_not_required(lambda request: HttpResponse("Health: OK"))),
 ]
