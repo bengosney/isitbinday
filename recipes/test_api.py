@@ -292,3 +292,34 @@ def test_detail_children_keep_their_old_fields(client):
     data = client.get(_detail(_create(client)["slug"])).json()
     for row in data["ingredients"] + data["steps"]:
         assert {"id", "recipe", "created", "last_updated", "position"} <= set(row)
+
+
+@pytest.mark.django_db
+def test_import_from_url_fetches_fresh_each_time(user, monkeypatch):
+    # Local
+    from .extrators import import_recipes_from_url
+
+    pages = iter([_page(["1 l water"], ["Boil."]), _page(["1 l water"], ["Boil.", "Season."])])
+    fetched = []
+
+    def fake_get(url, **kwargs):
+        fetched.append(url)
+        body = next(pages).encode()
+        return type(
+            "Resp",
+            (),
+            {
+                "__enter__": lambda self: self,
+                "__exit__": lambda self, *a: None,
+                "raise_for_status": lambda self: None,
+                "iter_content": lambda self, size: [body],
+                "encoding": "utf-8",
+                "apparent_encoding": "utf-8",
+            },
+        )()
+
+    monkeypatch.setattr("recipes.extrators.utils.requests.get", fake_get)
+    assert import_recipes_from_url(user, "https://e.com/soup") == 1
+    assert import_recipes_from_url(user, "https://e.com/soup") == 1
+    assert fetched == ["https://e.com/soup", "https://e.com/soup"]  # one fetch per import, not cached
+    assert [s.description for s in Recipe.objects.get(name="Soup").steps.all()] == ["Boil.", "Season."]

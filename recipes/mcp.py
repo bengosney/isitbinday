@@ -10,7 +10,7 @@ from mcp_server import MCPToolset
 
 # Locals
 from . import models, serializers
-from .extrators import SchemaOrg, YoastSchemaGraph
+from .extrators import import_recipes_from_url
 
 
 def _recipe_data(recipe: models.Recipe) -> dict:
@@ -59,13 +59,7 @@ class RecipeTools(MCPToolset):
 
     def import_recipe_from_url(self, url: str) -> dict:
         """Import a recipe from a web page into my recipes, using the page's schema.org recipe data."""
-        user = self._user()
-        found = 0
-        for extractor_class in [SchemaOrg, YoastSchemaGraph]:
-            found = extractor_class(user).extract(url)
-            if found:
-                break
-        return {"found": found}
+        return {"found": import_recipes_from_url(self._user(), url)}
 
     def create_recipe(
         self,

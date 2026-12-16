@@ -2,7 +2,6 @@
 import fractions
 import re
 from datetime import timedelta
-from functools import lru_cache
 from unicodedata import normalize
 
 # Third Party
@@ -47,7 +46,6 @@ def parse_isoduration(s: str) -> timedelta:
 MAX_PAGE_BYTES = 5 * 1024 * 1024
 
 
-@lru_cache
 def get_raw_html(url: str) -> str:
     with requests.get(url, timeout=(5, 15), stream=True) as r:
         r.raise_for_status()
@@ -79,3 +77,15 @@ def parse_ingredient(text: str):
     if Unit.is_unit(matches[3]):
         return IngredientData(name=matches[4], quantity=quantity, unit=matches[3])
     return IngredientData(name=f"{matches[3]} {matches[4]}", quantity=quantity, unit=DEFAULT_UNIT)
+
+
+def import_recipes_from_url(owner, url: str) -> int:
+    """Fetch the page once and save every recipe on it, trying each format in turn. Returns how many were found."""
+    # Locals
+    from . import SchemaOrg, YoastSchemaGraph
+
+    raw_html = get_raw_html(url)
+    for extractor_class in (SchemaOrg, YoastSchemaGraph):
+        if found := extractor_class(owner).parse(raw_html, url):
+            return found
+    return 0
