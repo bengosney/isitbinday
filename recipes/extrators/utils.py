@@ -59,6 +59,7 @@ def get_raw_html(url: str) -> str:
         return body.decode(r.encoding or r.apparent_encoding or "utf-8", errors="replace")
 
 
+COUNTED_RE = re.compile(r"^([\d\.\/]+)\s+(\S.*)$")
 INGREDIENT_RE = re.compile(r"^(([\d\.\/]+)\s*([\w,\.]+))\s+(.+)$")
 
 
@@ -71,6 +72,8 @@ def parse_ingredient(text: str):
     norm = un_unicode(text).strip()
     matches = INGREDIENT_RE.match(norm)
     if not matches:
+        if counted := COUNTED_RE.match(norm):  # "2 eggs"
+            return IngredientData(name=counted[2], quantity=float(fractions.Fraction(counted[1])), unit=DEFAULT_UNIT)
         return IngredientData(name=norm, quantity=1, unit=DEFAULT_UNIT)
     quantity = float(fractions.Fraction(matches[2]))
     if Unit.is_unit(matches[3]):

@@ -115,3 +115,14 @@ def test_import_keeps_page_order_and_units(user):
         ("salt", 0.5, "tsp"),
     ]
     assert [i.position for i in ingredients] == [1, 2, 3]
+
+
+@pytest.mark.django_db
+def test_import_plain_counts(user):
+    SchemaOrg(user).parse(_page(["2 eggs", "1 onion", "2 large eggs"], ["Mix."]), "https://e.com/x")
+    ingredients = Recipe.objects.get(name="Soup").ingredients.select_related("unit")
+    assert [(i.name, float(i.quantity), i.unit.name) for i in ingredients] == [
+        ("eggs", 2.0, "of"),
+        ("onion", 1.0, "of"),
+        ("large eggs", 2.0, "of"),
+    ]
