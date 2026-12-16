@@ -3,16 +3,14 @@ from datetime import date, datetime
 from typing import Literal
 
 # Django
-from django.db import transaction
+from django.core.exceptions import ValidationError
 from django.utils import timezone
 
 # Third Party
-from django_fsm import TransitionNotAllowed
 from mcp_server import MCPToolset
-from recurrent.event_parser import RecurringEvent
 
 # Locals
-from .models import Task
+from .models import Task, TransitionError, validate_repeats
 
 TaskAction = Literal["start", "done", "cancel", "back_to_todo"]
 
@@ -65,9 +63,10 @@ def _as_date(value):
 
 
 def _check_repeats(repeats: str) -> None:
-    """Make sure completing the task can schedule the next one (see Task.done)."""
-    if repeats and not isinstance(RecurringEvent(now_date=datetime.now()).parse(f"in {repeats}"), datetime):
-        raise ValueError(f"Can't understand repeats={repeats!r}. Use a gap like '3 days', '2 weeks' or '1 month'.")
+    try:
+        validate_repeats(repeats)
+    except ValidationError as e:
+        raise ValueError(e.messages[0]) from None
 
 
 class TaskTools(MCPToolset):
@@ -198,26 +197,17 @@ class TaskTools(MCPToolset):
 
         Marking a repeating task done also schedules its next copy; that's returned as next_task.
         """
-        self._task(task_id)  # 404s for tasks that aren't mine
         try:
-            with transaction.atomic():
-                # Lock the row so two "done"s at once can't both schedule a next copy
-                task = self._tasks().select_for_update().get(pk=task_id)
-                if action == "done" and task.repeats:
-                    try:
-                        _check_repeats(task.repeats)
-                    except ValueError as e:
-                        raise ValueError(f"{e} Fix it with update_task before marking this task done.") from None
-                getattr(task, ACTIONS[action])()
-                task.save()
-        except TransitionNotAllowed as e:
-            allowed = ", ".join(a for a, m in ACTIONS.items() if m in task.available_state_transitions)
+            task, next_task = self._task(task_id).apply_transition(ACTIONS[action])
+        except TransitionError as e:
+            if not e.state:  # e.g. repeats that can't be scheduled; the message says what to fix
+                raise ValueError(f"{e} Use update_task to change it.") from None
+            allowed = ", ".join(a for a, name in ACTIONS.items() if name in e.available)
             raise ValueError(
-                f"Can't {action.replace('_', ' ')} a task that is {task.state}. From here you can: {allowed or 'nothing'}"
-            ) from e
+                f"Can't {action.replace('_', ' ')} a task that is {e.state}. From here you can: {allowed or 'nothing'}"
+            ) from None
 
         result = {"task": _task_data(task)}
-        next_task = getattr(task, "next_task", None)
         if next_task is not None:
             result["next_task"] = _task_data(next_task)
         return result

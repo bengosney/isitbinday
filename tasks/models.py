@@ -4,7 +4,8 @@ from datetime import datetime
 
 # Django
 from django.contrib.contenttypes.models import ContentType
-from django.db import models
+from django.core.exceptions import ValidationError
+from django.db import models, transaction
 from django.db.models import Q
 from django.utils import timezone
 from django.utils.translation import gettext as _
@@ -26,6 +27,28 @@ class StateMixin:
     @property
     def available_state_transitions(self):
         return [i.name for i in self.get_available_state_transitions()]
+
+
+def validate_repeats(value: str) -> None:
+    """Task.done() schedules the next copy with ``RecurringEvent.parse(f"in {repeats}")``.
+
+    Only gaps like "3 days", "2 weeks" or "1 month" give a date; others give an RRULE string
+    ("every tuesday") or nothing ("month"), which would break marking the task done.
+    """
+    if value and not isinstance(RecurringEvent(now_date=datetime.now()).parse(f"in {value}"), datetime):
+        raise ValidationError(
+            _("Can't understand %(value)r. Use a gap like '3 days', '2 weeks' or '1 month'."),
+            params={"value": value},
+        )
+
+
+class TransitionError(Exception):
+    """A state change that isn't allowed right now. ``available`` lists the transitions that are."""
+
+    def __init__(self, message: str, available: list[str], state: str = ""):
+        super().__init__(message)
+        self.available = available
+        self.state = state
 
 
 class Task(StateMixin, OwnedTimeStampedModel, SaveContextManagerMixin):
@@ -62,7 +85,7 @@ class Task(StateMixin, OwnedTimeStampedModel, SaveContextManagerMixin):
     effort = models.IntegerField(_("Effort"), default=0)
     blocked_by = models.ForeignKey("Task", related_name="blocks", on_delete=models.SET_NULL, null=True, blank=True)
     completed = models.DateTimeField(_("Completed on"), blank=True, null=True)
-    repeats = models.CharField(_("Repeats"), max_length=255, blank=True, default="")
+    repeats = models.CharField(_("Repeats"), max_length=255, blank=True, default="", validators=[validate_repeats])
 
     archived = FSMField(
         _("Archived"),
@@ -83,8 +106,39 @@ class Task(StateMixin, OwnedTimeStampedModel, SaveContextManagerMixin):
     class Meta:
         ordering = ["position"]
 
+    STATE_TRANSITIONS = ["todo", "do", "done", "cancel"]
+
     def __str__(self):
         return f"{self.title}"
+
+    def apply_transition(self, name: str) -> tuple[Task, Task | None]:
+        """Run a state transition and save it. Returns the updated task, and the next copy if it repeats.
+
+        The row is locked for the change, so two requests can't both complete a repeating task and
+        each schedule a next copy. Raises TransitionError if the move isn't allowed.
+        """
+        if name not in self.STATE_TRANSITIONS:
+            raise TransitionError(f"Unknown transition {name!r}", self.available_state_transitions)
+
+        with transaction.atomic():
+            task = type(self).objects.select_for_update().get(pk=self.pk)
+            if name == "done" and task.repeats:
+                try:
+                    validate_repeats(task.repeats)
+                except ValidationError as e:
+                    raise TransitionError(
+                        f"This task repeats {task.repeats!r}, which can't be scheduled. Change it before marking it done.",
+                        task.available_state_transitions,
+                    ) from e
+            try:
+                getattr(task, name)()
+            except TransitionNotAllowed as e:
+                raise TransitionError(
+                    f"Can't {name} a task that is {task.state}", task.available_state_transitions, task.state
+                ) from e
+            task.save()
+
+        return task, getattr(task, "next_task", None)
 
     @classmethod
     def auto_archive(cls, before):
