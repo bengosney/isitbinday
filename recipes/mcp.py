@@ -1,11 +1,8 @@
 # Standard Library
 from datetime import timedelta
-from decimal import Decimal, InvalidOperation
 
 # Django
-from django.core.exceptions import ValidationError
-from django.core.validators import URLValidator
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError
 from django.db.models import Q
 
 # Third Party
@@ -14,10 +11,6 @@ from mcp_server import MCPToolset
 # Locals
 from . import models, serializers
 from .extrators import SchemaOrg, YoastSchemaGraph
-
-MAX_INGREDIENTS = 100
-MAX_STEPS = 100
-MAX_TEXT = 512  # matches max_length on Recipe.description and Step.description
 
 
 def _recipe_data(recipe: models.Recipe) -> dict:
@@ -86,73 +79,29 @@ class RecipeTools(MCPToolset):
         """Save a new recipe to my recipes.
 
         ingredients is a list of objects with "name", "quantity" (a number) and "unit"
-        (e.g. "g", "tbsp", "ml"; use "of" for countable things like "2 of eggs").
-        Each ingredient name may appear once.
-        steps is the method, one string per step, in order. Each step must be different.
-        description and each step can be at most 512 characters.
+        (e.g. "g", "tbsp", "ml"; use "of" for countable things like "2 of eggs"), in order.
+        steps is the method, one string per step, in order.
+        description and each step can be at most 512 characters; up to 200 ingredients and steps.
         """
-        user = self._user()
-        self._validate(ingredients, steps, description, link)
-
+        serializer = serializers.RecipeSerializer(
+            data={
+                "name": name,
+                "description": description,
+                "time": timedelta(minutes=time_minutes),
+                "link": link,
+                "ingredients": [
+                    {"name": i.get("name"), "quantity": i.get("quantity", 0), "unit_name": i.get("unit") or "of"}
+                    for i in ingredients
+                ],
+                "steps": [{"description": step} for step in steps],
+            },
+            context={"request": self.request},
+        )
+        if not serializer.is_valid():
+            raise ValueError(f"Can't save that recipe: {serializer.errors}")
         try:
-            with transaction.atomic():
-                recipe = models.Recipe.objects.create(
-                    owner=user,
-                    name=name,
-                    description=description,
-                    time=timedelta(minutes=time_minutes),
-                    link=link,
-                )
-                for item in ingredients:
-                    unit, _ = models.Unit.objects.get_or_create(owner=user, name=(item.get("unit") or "of").strip())
-                    models.Ingredient.objects.create(
-                        owner=user,
-                        recipe=recipe,
-                        unit=unit,
-                        name=item["name"],
-                        quantity=Decimal(str(item.get("quantity", 0))),
-                    )
-                for step in steps:
-                    models.Step.objects.create(owner=user, recipe=recipe, description=step)
+            recipe = serializer.save(owner=self._user())
         except IntegrityError as e:
-            if models.Recipe.objects.filter(owner=user, name=name).exists():
-                raise ValueError(f"A recipe called {name!r} already exists") from e
-            raise
-
+            # Same name saved by another request since we checked
+            raise ValueError(f"A recipe called {name!r} already exists") from e
         return _recipe_data(recipe)
-
-    def _validate(self, ingredients: list[dict], steps: list[str], description: str, link: str) -> None:
-        if len(ingredients) > MAX_INGREDIENTS:
-            raise ValueError(f"At most {MAX_INGREDIENTS} ingredients")
-        if len(steps) > MAX_STEPS:
-            raise ValueError(f"At most {MAX_STEPS} steps")
-        if len(description) > MAX_TEXT:
-            raise ValueError(f"Description is longer than {MAX_TEXT} characters")
-        if link:
-            try:
-                URLValidator(schemes=["http", "https"])(link)
-            except ValidationError as e:
-                raise ValueError(f"Not a valid link: {link!r}") from e
-        self._validate_ingredients(ingredients)
-        self._validate_steps(steps)
-
-    def _validate_ingredients(self, ingredients: list[dict]) -> None:
-        names = set()
-        for item in ingredients:
-            name = item.get("name")
-            if not name:
-                raise ValueError("Every ingredient needs a name")
-            if name in names:
-                raise ValueError(f"Ingredient {name!r} is listed twice; combine them into one")
-            names.add(name)
-            try:
-                Decimal(str(item.get("quantity", 0)))
-            except InvalidOperation as e:
-                raise ValueError(f"Bad quantity for {name!r}") from e
-
-    def _validate_steps(self, steps: list[str]) -> None:
-        if len(set(steps)) != len(steps):
-            raise ValueError("Two steps have exactly the same text")
-        for i, step in enumerate(steps, 1):
-            if len(step) > MAX_TEXT:
-                raise ValueError(f"Step {i} is longer than {MAX_TEXT} characters")

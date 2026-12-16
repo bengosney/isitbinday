@@ -16,6 +16,20 @@ from .extrators import SchemaOrg
 from .models import Ingredient, Recipe, Step, Unit
 
 
+TOAST = {
+    "name": "Toast",
+    "time": "00:05:00",
+    "description": "Hot bread",
+    "link": "https://example.com/toast",
+    "ingredients": [
+        {"name": "bread", "quantity": 2},
+        {"name": "butter", "quantity": 10, "unit_name": "g"},
+        {"name": "salt", "quantity": "0.333", "unit_name": "tsp"},
+    ],
+    "steps": [{"description": "Toast it."}, {"description": "Butter it."}, {"description": "Eat it."}],
+}
+
+
 @pytest.fixture
 def user(db):
     return User.objects.create_user("cook", password="pw")
@@ -126,3 +140,82 @@ def test_import_plain_counts(user):
         ("onion", 1.0, "of"),
         ("large eggs", 2.0, "of"),
     ]
+
+
+def _create(client, **changes):
+    response = client.post(reverse("recipe-list"), {**TOAST, **changes}, format="json")
+    assert response.status_code == 201, response.content
+    return response.json()
+
+
+@pytest.mark.django_db
+def test_create_with_ingredients_and_steps_in_order(client, user):
+    data = _create(client)
+    assert [i["name"] for i in data["ingredients"]] == ["bread", "butter", "salt"]
+    assert [i["position"] for i in data["ingredients"]] == [1, 2, 3]
+    assert [i["unit_name"] for i in data["ingredients"]] == ["of", "g", "tsp"]
+    assert data["ingredients"][2]["quantity"] == "0.33"  # rounded to the 2 places the database keeps
+    assert [s["description"] for s in data["steps"]] == ["Toast it.", "Butter it.", "Eat it."]
+    assert set(Unit.objects.filter(owner=user).values_list("name", flat=True)) == {"of", "g", "tsp"}
+    assert Ingredient.objects.filter(owner=user).count() == 3
+    assert Step.objects.filter(owner=user).count() == 3
+
+
+@pytest.mark.django_db
+def test_detail_has_everything(client):
+    slug = _create(client)["slug"]
+    data = client.get(_detail(slug)).json()
+    assert [i["name"] for i in data["ingredients"]] == ["bread", "butter", "salt"]
+    assert [s["description"] for s in data["steps"]] == ["Toast it.", "Butter it.", "Eat it."]
+
+
+@pytest.mark.django_db
+def test_other_users_cant_see_it(client):
+    _create(client)
+    other = APIClient()
+    other.force_authenticate(User.objects.create_user("other", password="pw"))
+    assert other.get(_detail("toast")).status_code == 404
+
+
+@pytest.mark.django_db
+def test_duplicate_name_is_a_400(client):
+    _create(client)
+    response = client.post(reverse("recipe-list"), TOAST, format="json")
+    assert response.status_code == 400
+    assert "name" in response.json()
+
+
+@pytest.mark.django_db
+def test_rename_to_an_existing_name_is_a_400(client):
+    _create(client, name="Beans")
+    slug = _create(client)["slug"]
+    assert client.patch(_detail(slug), {"name": "Beans"}, format="json").status_code == 400
+
+
+@pytest.mark.django_db
+def test_patch_steps_only_replaces_steps(client):
+    slug = _create(client)["slug"]
+    response = client.patch(_detail(slug), {"steps": [{"description": "Just eat the bread."}]}, format="json")
+    assert response.status_code == 200, response.content
+    data = response.json()
+    assert [s["description"] for s in data["steps"]] == ["Just eat the bread."]
+    assert len(data["ingredients"]) == 3
+    assert Step.objects.count() == 1
+
+
+@pytest.mark.django_db
+def test_patch_name_keeps_lists(client):
+    slug = _create(client)["slug"]
+    data = client.patch(_detail(slug), {"name": "Better toast"}, format="json").json()
+    assert data["name"] == "Better toast"
+    assert len(data["ingredients"]) == 3
+    assert len(data["steps"]) == 3
+
+
+@pytest.mark.django_db
+def test_put_reorders(client):
+    created = _create(client)
+    body = {**TOAST, "ingredients": list(reversed(TOAST["ingredients"])), "steps": TOAST["steps"][::-1]}
+    data = client.put(_detail(created["slug"]), body, format="json").json()
+    assert [i["name"] for i in data["ingredients"]] == ["salt", "butter", "bread"]
+    assert [s["description"] for s in data["steps"]] == ["Eat it.", "Butter it.", "Toast it."]

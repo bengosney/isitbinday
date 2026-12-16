@@ -1,8 +1,12 @@
+# Standard Library
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+
 # Third Party
 from rest_framework import serializers
 
 # Locals
 from . import models
+from .services import DEFAULT_UNIT, IngredientData, save_recipe
 
 
 class BaseSerializerMeta:
@@ -33,13 +37,90 @@ class StepSerializer(serializers.ModelSerializer):
         model = models.Step
 
 
+class RoundedDecimalField(serializers.DecimalField):
+    """Rounds to ``decimal_places`` instead of refusing, so "0.333" tsp is saved as 0.33."""
+
+    def to_internal_value(self, data):
+        try:
+            value = Decimal(str(data).strip())
+        except InvalidOperation, ValueError:
+            self.fail("invalid")
+        if not value.is_finite():
+            self.fail("invalid")
+        return super().to_internal_value(value.quantize(Decimal(1).scaleb(-self.decimal_places), ROUND_HALF_UP))
+
+
+class RecipeIngredientSerializer(serializers.ModelSerializer):
+    """An ingredient inside a recipe. Written with the unit's name, e.g. {"name": "flour", "quantity": 200, "unit_name": "g"}."""
+
+    class Meta:
+        model = models.Ingredient
+        fields = [
+            "id",
+            "name",
+            "quantity",
+            "unit",
+            "unit_name",
+            "position",
+            "quantity_unit",
+            "quantity_metric",
+            "quantity_metric_unit",
+        ]
+        read_only_fields = ["id", "unit", "position"]
+
+    unit_name = serializers.CharField(source="unit.name", required=False, default=DEFAULT_UNIT, max_length=127)
+    quantity = RoundedDecimalField(max_digits=10, decimal_places=2)
+    quantity_unit = serializers.CharField(read_only=True)
+    quantity_metric = serializers.FloatField(read_only=True)
+    quantity_metric_unit = serializers.CharField(read_only=True)
+
+
+class RecipeStepSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = models.Step
+        fields = ["id", "description", "position"]
+        read_only_fields = ["id", "position"]
+
+
 class RecipeSerializer(serializers.ModelSerializer):
+    """A whole recipe. Writing ingredients or steps replaces that list, in the order given."""
+
     class Meta(BaseSerializerMeta):
         model = models.Recipe
-        depth = 1
 
-    ingredients = IngredientSerializer(many=True, required=False)
-    steps = StepSerializer(many=True, required=False)
+    ingredients = RecipeIngredientSerializer(many=True, required=False, max_length=200)
+    steps = RecipeStepSerializer(many=True, required=False, max_length=200)
+
+    def validate_name(self, value):
+        request = self.context.get("request")
+        owner = getattr(request, "user", None) or getattr(self.instance, "owner", None)
+        clash = models.Recipe.objects.filter(owner=owner, name=value)
+        if self.instance is not None:
+            clash = clash.exclude(pk=self.instance.pk)
+        if owner is not None and clash.exists():
+            raise serializers.ValidationError("You already have a recipe with this name.")
+        return value
+
+    def _lists(self, validated_data):
+        ingredients = validated_data.pop("ingredients", None)
+        steps = validated_data.pop("steps", None)
+        if ingredients is not None:
+            ingredients = [
+                IngredientData(name=i["name"], quantity=i["quantity"], unit=i.get("unit", {}).get("name", DEFAULT_UNIT))
+                for i in ingredients
+            ]
+        if steps is not None:
+            steps = [s["description"] for s in steps]
+        return ingredients, steps
+
+    def create(self, validated_data):
+        owner = validated_data.pop("owner")
+        ingredients, steps = self._lists(validated_data)
+        return save_recipe(owner, ingredients=ingredients or [], steps=steps or [], **validated_data)
+
+    def update(self, instance, validated_data):
+        ingredients, steps = self._lists(validated_data)
+        return save_recipe(instance.owner, recipe=instance, ingredients=ingredients, steps=steps, **validated_data)
 
 
 class RecipeURLSerializer(serializers.Serializer):
