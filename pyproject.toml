@@ -42,6 +42,7 @@ dependencies = [
   "django-fsm-log",
   "django-mcp-server",
   "django-model-utils",
+  "django-oauth-toolkit",
   "django-storages",
   "djangorestframework",
   "djangorestframework-simplejwt",

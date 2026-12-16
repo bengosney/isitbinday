@@ -31,6 +31,7 @@ urlpatterns = [
     path("api/auth/", include("rest_framework.urls", namespace="rest_framework")),
     path("api/accounts/", include(("accounts.urls", "accounts"), namespace="accounts")),
     path("", include("mcp_server.urls")),
+    path("", include("isitbinday.oauth")),
     path("admin/", admin.site.urls),
     path(
         "openapi/",

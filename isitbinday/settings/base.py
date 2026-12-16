@@ -43,6 +43,7 @@ INSTALLED_APPS = [
     "books",
     "recipes",
     "mcp_server",
+    "oauth2_provider",
 ]
 
 MIDDLEWARE = [
@@ -159,6 +160,8 @@ REST_FRAMEWORK = {
 }
 
 DJANGO_MCP_AUTHENTICATION_CLASSES = [
+    # First, so its WWW-Authenticate header (pointing at the OAuth metadata) is the one sent on a 401
+    "isitbinday.oauth.MCPOAuth2Authentication",
     "rest_framework_simplejwt.authentication.JWTAuthentication",
     "rest_framework.authentication.BasicAuthentication",
 ]
@@ -166,6 +169,27 @@ DJANGO_MCP_ENDPOINT = "api/mcp"
 DJANGO_MCP_GLOBAL_SERVER_CONFIG = {
     "name": "isitbinday",
     "instructions": "Read and add recipes in the user's isitbinday recipe book.",
+}
+
+LOGIN_URL = "accounts:login"
+
+# OAuth server, so MCP clients like Claude can connect. See isitbinday/oauth.py.
+OAUTH2_PROVIDER = {
+    "SCOPES": {"mcp": "Read and add to your recipes"},
+    "DEFAULT_SCOPES": ["mcp"],
+    "PKCE_REQUIRED": True,
+    "REQUEST_APPROVAL_PROMPT": "auto",
+    # Each refresh swaps in a new refresh token and revokes the old one (the toolkit default, made explicit)
+    "ROTATE_REFRESH_TOKEN": True,
+    # Claude Code signs in through a loopback redirect on a random port
+    "ALLOW_LOCALHOST_LOOPBACK": True,
+    # Let clients register themselves (RFC 7591); they still need a user to sign in and approve
+    "DCR_ENABLED": True,
+    "DCR_REGISTRATION_PERMISSION_CLASSES": ("oauth2_provider.dcr.AllowAllDCRPermission",),
+    "OAUTH2_RESPONSE_TYPES_SUPPORTED": ["code"],
+    "OAUTH2_GRANT_TYPES_SUPPORTED": ["authorization_code", "refresh_token"],
+    "OAUTH2_TOKEN_ENDPOINT_AUTH_METHODS_SUPPORTED": ["none", "client_secret_post", "client_secret_basic"],
+    "OAUTH2_PROTECTED_RESOURCE_NAME": "Is it bin day",
 }
 
 CORS_ALLOWED_ORIGIN_REGEXES = [

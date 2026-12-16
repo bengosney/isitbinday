@@ -441,6 +441,7 @@ cryptography==50.0.0 \
     # via
     #   django-cryptography-django5
     #   google-auth
+    #   jwcrypto
     #   pyjwt
 dj-database-url==3.1.2 \
     --hash=sha256:544e015fee3efa5127a1eb1cca465f4ace578265b3671fe61d0ed7dbafb5ec8a \
@@ -462,6 +463,7 @@ django==6.0.11 \
     #   django-fsm-log
     #   django-mcp-server
     #   django-model-utils
+    #   django-oauth-toolkit
     #   django-storages
     #   django-stubs
     #   django-stubs-ext
@@ -519,6 +521,10 @@ django-mcp-server==0.5.7 \
 django-model-utils==5.0.0 \
     --hash=sha256:041cdd6230d2fbf6cd943e1969318bce762272077f4ecd333ab2263924b4e5eb \
     --hash=sha256:fec78e6c323d565a221f7c4edc703f4567d7bb1caeafe1acd16a80c5ff82056b
+    # via is-it-bin-day (pyproject.toml)
+django-oauth-toolkit==3.4.2 \
+    --hash=sha256:045682946a954d95ac16f6bf9db8830cb4310d0dc70b808493aa7c9e2f496a37 \
+    --hash=sha256:d0106f46e3c49b25a06048483eb1690665b1b728f0909181693af3fbfdb6e83f
     # via is-it-bin-day (pyproject.toml)
 django-storages==1.14.6 \
     --hash=sha256:11b7b6200e1cb5ffcd9962bd3673a39c7d6a6109e8096f0e03d46fab3d3aabd9 \
@@ -654,6 +660,10 @@ jsonschema-specifications==2025.9.1 \
     --hash=sha256:98802fee3a11ee76ecaca44429fda8a41bff98b00a0f2838151b113f210cc6fe \
     --hash=sha256:b540987f239e745613c7a9176f3edb72b832a4ac465cf02712288397832b5e8d
     # via jsonschema
+jwcrypto==1.6.4 \
+    --hash=sha256:b5d6b9cd00b8642550d3e456120496ec39a9f687e4573be3b97f35683887f07d \
+    --hash=sha256:dfa8f1dba22455603b9edda1ef3c07e0a2ac7e2059b4b8ca05b1830a29b7eb9e
+    # via django-oauth-toolkit
 mcp==1.30.0 \
     --hash=sha256:445414625fce5c295faa505bb11bacece661ab6f4028d57c935db57820b7a3e4 \
     --hash=sha256:666edb5009503e1047c9d60346a756f94b261f05cc2625f23d41c728ffc484d0
@@ -664,6 +674,10 @@ minestrone==0.9.0 \
     --hash=sha256:4bca60d9155ad142412adac61254b7a18413c2fb1fe0204027033a5e2204fd4f \
     --hash=sha256:773cda392f1015c8a9f5f06932b92cec0575a39624ec96cb6b41d199d0d726b5
     # via is-it-bin-day (pyproject.toml)
+oauthlib==4.0.1 \
+    --hash=sha256:3d73febdb6faa00f277c81fb04be7b7586fb96fc3b7f0b9c772dada69a25ede7 \
+    --hash=sha256:498a298876e996301950a5b053d12c31628bb7b895db03666430c69ce182eb61
+    # via django-oauth-toolkit
 openfoodfacts==5.3.0 \
     --hash=sha256:00121bcaf476c1bac15c03ac5eb6c46fc31cd58a6b767eefa95e9e04148eb435 \
     --hash=sha256:7d62170b390ee33f2f87e82e909642cf17d58e6fd8ba787c8ee70798373dab7b
@@ -1054,6 +1068,7 @@ requests==2.34.2 \
     --hash=sha256:f288924cae4e29463698d6d60bc6a4da69c89185ad1e0bcc4104f584e960b9ed
     # via
     #   is-it-bin-day (pyproject.toml)
+    #   django-oauth-toolkit
     #   google-api-core
     #   openfoodfacts
 rpds-py==2026.9.1 \
@@ -1295,6 +1310,7 @@ typing-extensions==4.16.0 \
     #   djangorestframework-stubs
     #   flexcache
     #   flexparser
+    #   jwcrypto
     #   mcp
     #   pint
     #   pydantic
@@ -1320,6 +1336,7 @@ urllib3==2.8.0 \
     --hash=sha256:63bf2ead4c879426ebf22ef2a781eeb4aa3b4ae798a0435506f8687fd5bb9b63
     # via
     #   botocore
+    #   django-oauth-toolkit
     #   requests
 uvicorn==0.57.0 \
     --hash=sha256:b43db6f4fd31710c256e4f026f06c04a3a299e41941894a5ceba3b96c137e374 \
