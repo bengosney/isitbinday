@@ -1,3 +1,6 @@
+# Standard Library
+import logging
+
 # Django
 from django.conf import settings
 from django.contrib.auth import login
@@ -9,6 +12,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import User
 
 # Third Party
+from google.auth import exceptions as google_exceptions
 from google.auth.transport import requests as google_requests
 from google.oauth2 import id_token
 from rest_framework import generics, status
@@ -19,6 +23,8 @@ from rest_framework_simplejwt.tokens import RefreshToken
 
 # Locals
 from .serializers import AcctivateSerializer, GoogleJWTLoginSerializer, UserSerializer
+
+logger = logging.getLogger(__name__)
 
 
 def user_for_google_email(email: str, first_name: str = "", last_name: str = "") -> User:
@@ -115,13 +121,18 @@ class GoogleSessionLogin(View):
                 google_requests.Request(),
                 audience=settings.GOOGLE_OAUTH_CLIENT_ID,
             )
+        except google_exceptions.TransportError:
+            logger.exception("Couldn't reach Google to verify a sign-in")
+            return JsonResponse({"error": "Couldn't reach Google, try again in a moment"}, status=503)
         except Exception:
+            logger.info("Rejected Google sign-in token", exc_info=True)
             return JsonResponse({"error": "Invalid Google sign-in"}, status=400)
 
-        if not idinfo.get("email_verified", True):
-            return JsonResponse({"error": "Google email is not verified"}, status=400)
+        email = idinfo.get("email")
+        if not email or idinfo.get("email_verified") is not True:
+            return JsonResponse({"error": "Google didn't confirm a verified email address"}, status=400)
 
-        user = user_for_google_email(idinfo["email"], idinfo.get("given_name", ""), idinfo.get("family_name", ""))
+        user = user_for_google_email(email, idinfo.get("given_name", ""), idinfo.get("family_name", ""))
         login(request, user, backend="django.contrib.auth.backends.ModelBackend")
 
         next_url = request.POST.get("next", "")

@@ -179,6 +179,8 @@ OAUTH2_PROVIDER = {
     "DEFAULT_SCOPES": ["mcp"],
     "PKCE_REQUIRED": True,
     "REQUEST_APPROVAL_PROMPT": "auto",
+    # Each refresh swaps in a new refresh token and revokes the old one (the toolkit default, made explicit)
+    "ROTATE_REFRESH_TOKEN": True,
     # Claude Code signs in through a loopback redirect on a random port
     "ALLOW_LOCALHOST_LOOPBACK": True,
     # Let clients register themselves (RFC 7591); they still need a user to sign in and approve
