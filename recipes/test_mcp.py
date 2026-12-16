@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 # Django
 from django.contrib.auth.models import AnonymousUser, User
-from django.test import TestCase
+from django.test import TestCase, override_settings
 
 # Third Party
 from rest_framework.test import APIClient
@@ -147,3 +147,66 @@ class ImportAtomicityTestCase(TestCase):
         with self.assertRaises(KeyError):
             YoastSchemaGraph(self.user).parse(html, "https://example.com/soup")
         self.assertFalse(Recipe.objects.exists())
+
+
+class MoveToOwnerTestCase(TestCase):
+    def setUp(self):
+        self.old = User.objects.create_user("old", password="pw")
+        self.new = User.objects.create_user("new", password="pw")
+        self.admin = User.objects.create_superuser("admin", password="pw")
+        data = RecipeTools(request=SimpleNamespace(user=self.old)).create_recipe(
+            name="Toast",
+            ingredients=[
+                {"name": "bread", "quantity": 2, "unit": "of"},
+                {"name": "butter", "quantity": 10, "unit": "g"},
+            ],
+            steps=["Toast it.", "Butter it."],
+        )
+        self.recipe = Recipe.objects.get(slug=data["slug"])
+
+    def _assert_all_owned_by(self, user):
+        self.recipe.refresh_from_db()
+        self.assertEqual(self.recipe.owner, user)
+        for ingredient in self.recipe.ingredients.all():
+            self.assertEqual(ingredient.owner, user)
+            self.assertEqual(ingredient.unit.owner, user)
+        self.assertEqual({s.owner for s in self.recipe.steps.all()}, {user})
+
+    def test_move_to_owner(self):
+        Unit.objects.create(owner=self.new, name="g")  # reuses the new owner's existing unit
+        self.recipe.move_to_owner(self.new)
+        self._assert_all_owned_by(self.new)
+        self.assertEqual(Unit.objects.filter(owner=self.new, name="g").count(), 1)
+        tools = RecipeTools(request=SimpleNamespace(user=self.new))
+        self.assertEqual([r["name"] for r in tools.list_recipes()], ["Toast"])
+
+    @override_settings(
+        STORAGES={
+            "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+            "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
+        }
+    )
+    def test_admin_owner_change_moves_everything(self):
+        client = APIClient()
+        client.force_login(self.admin)
+        url = f"/admin/recipes/recipe/{self.recipe.pk}/change/"
+        page = client.get(url)
+        self.assertContains(page, 'name="owner"')
+        form = page.context["adminform"].form
+        data = {k: v for k, v in form.initial.items() if k in form.fields and v is not None}
+        data.update({"owner": self.new.pk, "time": "0", "description": ""})
+        for inline in page.context["inline_admin_formsets"]:
+            prefix = inline.formset.prefix
+            data.update(
+                {
+                    f"{prefix}-TOTAL_FORMS": "0",
+                    f"{prefix}-INITIAL_FORMS": "0",
+                    f"{prefix}-MIN_NUM_FORMS": "0",
+                    f"{prefix}-MAX_NUM_FORMS": "1000",
+                }
+            )
+        response = client.post(url, data)
+        self.assertEqual(
+            response.status_code, 302, getattr(response, "context", None) and response.context["adminform"].form.errors
+        )
+        self._assert_all_owned_by(self.new)

@@ -42,6 +42,7 @@ class RecipeAdminForm(forms.ModelForm):
     class Meta:
         model = models.Recipe
         fields = [
+            "owner",
             "name",
             "time",
             "description",
@@ -50,8 +51,10 @@ class RecipeAdminForm(forms.ModelForm):
 
 class RecipeAdmin(admin.ModelAdmin):
     form = RecipeAdminForm
+    list_filter = ["owner"]
     list_display = [
         "name",
+        "owner",
         "time",
         "description",
         "last_updated",
@@ -67,6 +70,12 @@ class RecipeAdmin(admin.ModelAdmin):
         IngredientInline,
         StepInline,
     ]
+
+    def save_model(self, request, obj, form, change):
+        super().save_model(request, obj, form, change)
+        if change and "owner" in form.changed_data:
+            # Ingredients, steps and units are owned too, so move them with the recipe
+            obj.move_to_owner(obj.owner)
 
 
 class UnitAdminForm(forms.ModelForm):

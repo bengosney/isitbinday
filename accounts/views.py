@@ -10,6 +10,7 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.views import View
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import User
+from django.db.models import Q
 
 # Third Party
 from google.auth import exceptions as google_exceptions
@@ -27,22 +28,44 @@ from .serializers import AcctivateSerializer, GoogleJWTLoginSerializer, UserSeri
 logger = logging.getLogger(__name__)
 
 
+GMAIL_DOMAINS = ("gmail.com", "googlemail.com")
+
+
+def google_email_aliases(email: str) -> list[str]:
+    """Every address that means the same Google account (gmail.com and googlemail.com are interchangeable)."""
+    local, _, domain = email.strip().rpartition("@")
+    if domain.lower() in GMAIL_DOMAINS:
+        return [f"{local}@{d}" for d in GMAIL_DOMAINS]
+    return [email.strip()]
+
+
+def find_user_for_google_email(email: str) -> User | None:
+    """The existing user for a Google address, matched on email or username, ignoring case and gmail aliases.
+
+    If more than one matches, prefer an active account, then the oldest.
+    """
+    query = Q()
+    for alias in google_email_aliases(email):
+        query |= Q(email__iexact=alias) | Q(username__iexact=alias)
+    matches = get_user_model().objects.filter(query).order_by("-is_active", "pk")
+    if len(matches) > 1:
+        logger.warning("%d users match Google address %s; using user %s", len(matches), email, matches[0].pk)
+    return matches.first()
+
+
 def user_for_google_email(email: str, first_name: str = "", last_name: str = "") -> User:
-    """Find or create the user for a verified Google email address, and make sure they're active."""
-    user_model = get_user_model()
-    try:
-        if not email.endswith("@gmail.com"):
-            raise user_model.DoesNotExist
-        user = user_model.objects.get(email=email.replace("@gmail.com", "@googlemail.com"))
-    except user_model.DoesNotExist:
-        user, _ = user_model.objects.get_or_create(
+    """Find or create the user for a verified Google email address, and make sure they're active.
+
+    Used by the app's own Google login, where signing in with Google also signs you up.
+    """
+    user = find_user_for_google_email(email)
+    if user is None:
+        user = get_user_model().objects.create(
             email=email,
-            defaults={
-                "username": email,
-                "first_name": first_name,
-                "last_name": last_name,
-                "is_active": True,
-            },
+            username=email,
+            first_name=first_name,
+            last_name=last_name,
+            is_active=True,
         )
 
     if not user.is_active:
@@ -132,7 +155,15 @@ class GoogleSessionLogin(View):
         if not email or idinfo.get("email_verified") is not True:
             return JsonResponse({"error": "Google didn't confirm a verified email address"}, status=400)
 
-        user = user_for_google_email(email, idinfo.get("given_name", ""), idinfo.get("family_name", ""))
+        # Only ever sign in to an account that already exists. Creating one here would quietly
+        # attach whatever the user then authorises (e.g. Claude) to a new, empty account.
+        user = find_user_for_google_email(email)
+        if user is None or not user.is_active:
+            logger.info("Google sign-in for %s matched no active account", email)
+            return JsonResponse(
+                {"error": f"There's no active Is it bin day account for {email}. Sign in with your username instead."},
+                status=403,
+            )
         login(request, user, backend="django.contrib.auth.backends.ModelBackend")
 
         next_url = request.POST.get("next", "")

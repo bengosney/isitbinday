@@ -104,3 +104,15 @@ def test_google_login_existing_user_alias(settings):
     data = response.json()
     assert "access" in data
     assert "refresh" in data
+
+
+@pytest.mark.django_db
+def test_google_login_googlemail_token_finds_gmail_account(settings):
+    user_model = get_user_model()
+    user_model.objects.create_user(username="testuser@gmail.com", email="testuser@gmail.com", password="pass")
+    settings.GOOGLE_OAUTH_CLIENT_ID = "fake-client-id"
+    with mock.patch("accounts.views.id_token.verify_oauth2_token", return_value={"email": "testuser@googlemail.com"}):
+        with mock.patch("accounts.views.google_requests.Request"):
+            response = APIClient().post(reverse("accounts:google-login"), {"token": "valid"})
+    assert response.status_code == 200
+    assert user_model.objects.count() == 1
