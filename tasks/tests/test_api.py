@@ -169,3 +169,11 @@ def test_auto_archive_keeps_other_fields(user, monkeypatch):
 @pytest.mark.parametrize("days", ["soon", "-1"])
 def test_auto_archive_bad_days_is_a_400(api_client, days):
     assert api_client.post(reverse("task-auto-archive"), {"days": days}, format="json").status_code == 400
+
+
+def test_task_details_via_api(api_client):
+    response = api_client.post(reverse("task-list"), {"title": "Bins", "details": "Green and black"}, format="json")
+    assert response.status_code == 201
+    task = response.json()
+    assert task["details"] == "Green and black"
+    assert api_client.post(reverse("task-list"), {"title": "No details"}, format="json").json()["details"] == ""
