@@ -8,7 +8,7 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 
 # Locals
-from .models import Sprint, Task
+from .models import Sprint, Task, TransitionError
 from .permissions import IsOwner
 from .serializers import SprintSerializer, TaskSerializer
 
@@ -45,47 +45,29 @@ class TaskViewSet(viewsets.ModelViewSet):
 
     @action(detail=True)
     def todo(self, request, pk=None):
-        task = self.get_object()
-        status = True
-        task.todo()
-        task.save()
-
-        serializer = self.get_serializer(task)
-
-        return Response({"task": serializer.data, "status": status})
+        return self._transition("todo")
 
     @action(detail=True)
     def do(self, request, pk=None):
-        task = self.get_object()
-        status = True
-        task.do()
-        task.save()
-
-        serializer = self.get_serializer(task)
-
-        return Response({"task": serializer.data, "status": status})
+        return self._transition("do")
 
     @action(detail=True)
     def done(self, request, pk=None):
-        task = self.get_object()
-        status = True
-        task.done()
-        task.save()
-
-        serializer = self.get_serializer(task)
-
-        return Response({"task": serializer.data, "status": status})
+        return self._transition("done")
 
     @action(detail=True)
     def cancel(self, request, pk=None):
-        task = self.get_object()
-        status = True
-        task.cancel()
-        task.save()
+        return self._transition("cancel")
 
-        serializer = self.get_serializer(task)
-
-        return Response({"task": serializer.data, "status": status})
+    def _transition(self, name):
+        try:
+            task, _ = self.get_object().apply_transition(name)
+        except TransitionError as e:
+            return Response(
+                {"error": str(e), "available_state_transitions": e.available, "status": False},
+                status=400,
+            )
+        return Response({"task": self.get_serializer(task).data, "status": True})
 
     @action(detail=True)
     def archive(self, request, pk=None):

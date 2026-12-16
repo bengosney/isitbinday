@@ -57,3 +57,29 @@ def test_list_only_mine(create_tasks, create_insecure_password):
     response = second_client.get(url, format="json")
     assert response.status_code == status.HTTP_200_OK
     assert int(response.json()["count"]) == 0
+
+
+@pytest.mark.django_db
+def test_disallowed_transition_is_a_400(api_client):
+    task = api_client.post(reverse("task-list"), {"title": "Bins"}, format="json").json()
+    assert api_client.get(reverse("task-done", args=[task["id"]])).status_code == 200
+    response = api_client.get(reverse("task-do", args=[task["id"]]))
+    assert response.status_code == 400
+    assert response.json()["status"] is False
+
+
+@pytest.mark.django_db
+def test_unschedulable_repeats_rejected(api_client):
+    response = api_client.post(reverse("task-list"), {"title": "Bins", "repeats": "every tuesday"}, format="json")
+    assert response.status_code == 400
+    assert "repeats" in response.json()
+    assert (
+        api_client.post(reverse("task-list"), {"title": "Bins", "repeats": "2 weeks"}, format="json").status_code == 201
+    )
+
+
+@pytest.mark.django_db
+def test_done_on_repeating_task_via_api_schedules_one_copy(api_client):
+    task = api_client.post(reverse("task-list"), {"title": "Bins", "repeats": "1 week"}, format="json").json()
+    assert api_client.get(reverse("task-done", args=[task["id"]])).status_code == 200
+    assert Task.objects.filter(title="Bins").count() == 2
