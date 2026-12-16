@@ -3,6 +3,7 @@ from datetime import date, datetime
 from typing import Literal
 
 # Django
+from django.db.models import Q
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.utils import timezone
@@ -28,6 +29,7 @@ def _task_data(task: Task) -> dict:
     return {
         "id": task.pk,
         "title": task.title,
+        "details": task.details,
         "state": task.state,
         "due_date": task.due_date.isoformat() if task.due_date else None,
         "show_after": _as_date(task.show_after),
@@ -106,7 +108,7 @@ class TaskTools(MCPToolset):
 
         By default this is what the app shows: tasks not archived and already due to show
         (show_after is today or earlier). Set include_upcoming to also see repeating tasks
-        that are scheduled to come back later. Filter by state and/or text in the title.
+        that are scheduled to come back later. Filter by state and/or text in the title or details.
         """
         qs = self._tasks()
         if not include_upcoming:
@@ -114,7 +116,7 @@ class TaskTools(MCPToolset):
         if state:
             qs = qs.filter(state=state)
         if search:
-            qs = qs.filter(title__icontains=search)
+            qs = qs.filter(Q(title__icontains=search) | Q(details__icontains=search))
         return [_task_data(t) for t in qs.order_by("position", "pk")[: max(1, min(limit, 200))]]
 
     def get_task(self, task_id: int) -> dict:
@@ -130,9 +132,11 @@ class TaskTools(MCPToolset):
         show_after: str = "",
         blocked_by: int = 0,
         request_id: str = "",
+        details: str = "",
     ) -> dict:
         """Add a task to my list.
 
+        details is optional longer notes, e.g. a link and why it's worth a look.
         due_date and show_after are dates like 2026-12-31; show_after hides the task until then.
         repeats is the gap after completing it before it comes back, like "3 days", "2 weeks" or
         "1 month". It's counted from when the task is done, not from a fixed schedule.
@@ -152,6 +156,7 @@ class TaskTools(MCPToolset):
             owner=user,
             request_id=request_id,
             title=_clean_title(title),
+            details=details.strip(),
             due_date=_parse_date(due_date, "due_date"),
             repeats=repeats.strip(),
             effort=effort,
@@ -178,10 +183,11 @@ class TaskTools(MCPToolset):
         effort: int | None = None,
         show_after: str | None = None,
         blocked_by: int | None = None,
+        details: str | None = None,
     ) -> dict:
         """Change details of one of my tasks. Leave out anything that shouldn't change.
 
-        Pass an empty string for due_date or repeats, or 0 for blocked_by, to clear them.
+        Pass an empty string for details, due_date or repeats, or 0 for blocked_by, to clear them.
         To move a task between todo, doing, done and canceled, use change_task_state.
         """
         task = self._task(task_id)
@@ -189,6 +195,9 @@ class TaskTools(MCPToolset):
         if title is not None:
             task.title = _clean_title(title)
             changed.append("title")
+        if details is not None:
+            task.details = details.strip()
+            changed.append("details")
         if due_date is not None:
             task.due_date = _parse_date(due_date, "due_date")
             changed.append("due_date")

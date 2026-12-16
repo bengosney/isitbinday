@@ -11,6 +11,7 @@ class TaskSerializer(serializers.HyperlinkedModelSerializer):
         fields = [
             "id",
             "title",
+            "details",
             "due_date",
             "effort",
             "blocked_by",

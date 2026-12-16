@@ -216,3 +216,30 @@ def test_repeat_copies_do_not_inherit_request_id(tools):
     task = tools.create_task("Bins", repeats="1 week", request_id="abc-123")
     next_task = tools.change_task_state(task["id"], "done")["next_task"]
     assert Task.objects.get(pk=next_task["id"]).request_id == ""
+
+
+@pytest.mark.django_db
+def test_details(tools):
+    task = tools.create_task(
+        "Look at oxyde", details="https://github.com/mr-fatalyst/oxyde - async ORM, compare with Django"
+    )
+    tools.create_task("Bins", details="Green bin")
+    assert Task.objects.get(pk=task["id"]).details.startswith("https://github.com")
+    assert [t["id"] for t in tools.list_tasks(search="async ORM")] == [task["id"]]
+    tools.update_task(task["id"], details="")
+    assert Task.objects.get(pk=task["id"]).details == ""
+
+
+@pytest.mark.django_db
+def test_details_keeps_argument_order(tools):
+    # details was added last, so positional callers of the older signature still line up
+    task = tools.create_task("Bins", "2026-12-20")
+    assert task["due_date"] == "2026-12-20"
+    assert task["details"] == ""
+
+
+@pytest.mark.django_db
+def test_repeat_copy_keeps_details(tools):
+    task = tools.create_task("Bins", details="Green bin and black bin", repeats="1 week")
+    next_task = tools.change_task_state(task["id"], "done")["next_task"]
+    assert Task.objects.get(pk=next_task["id"]).details == "Green bin and black bin"

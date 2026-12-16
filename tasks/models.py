@@ -80,6 +80,7 @@ class Task(StateMixin, OwnedTimeStampedModel, SaveContextManagerMixin):
     HIDDEN_STATES = []
 
     title = models.CharField(_("Title"), max_length=255)
+    details = models.TextField(_("Details"), blank=True, default="", db_default="")
     due_date = models.DateField(_("Due Date"), blank=True, null=True, default=None)
     show_after = models.DateField(_("Show After"), default=timezone.now)
     effort = models.IntegerField(_("Effort"), default=0)
@@ -205,6 +206,7 @@ class Task(StateMixin, OwnedTimeStampedModel, SaveContextManagerMixin):
         if self.repeats != "":
             next = self.__class__(
                 title=self.title,
+                details=self.details,
                 effort=self.effort,
                 owner=self.owner,
                 repeats=self.repeats,
