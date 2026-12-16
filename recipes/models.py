@@ -15,15 +15,26 @@ from django_extensions.db.fields import AutoSlugField
 from utils.models import OwnedTimeStampedModel
 
 
+def _next_position(related) -> int:
+    """Put a row added on its own (e.g. through the ingredient or step endpoints) at the end."""
+    return (related.aggregate(m=models.Max("position"))["m"] or 0) + 1
+
+
 class Ingredient(OwnedTimeStampedModel):
     unit = models.ForeignKey("recipes.unit", related_name="ingredients", on_delete=models.CASCADE)
     recipe = models.ForeignKey("recipes.recipe", related_name="ingredients", on_delete=models.CASCADE)
 
     name = models.CharField(max_length=255)
     quantity = models.DecimalField(max_digits=10, decimal_places=2)
+    position = models.PositiveIntegerField(default=0, blank=True)
 
     class Meta:
-        unique_together = [["owner", "name", "recipe"]]
+        ordering = ["position", "pk"]
+
+    def save(self, *args, **kwargs):
+        if self._state.adding and not self.position and self.recipe_id:
+            self.position = _next_position(self.recipe.ingredients)
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return str(self.name)
@@ -159,9 +170,15 @@ class Unit(OwnedTimeStampedModel):
 class Step(OwnedTimeStampedModel):
     recipe = models.ForeignKey("recipes.recipe", related_name="steps", on_delete=models.CASCADE)
     description = models.TextField(max_length=512)
+    position = models.PositiveIntegerField(default=0, blank=True)
 
     class Meta:
-        unique_together = [["owner", "description", "recipe"]]
+        ordering = ["position", "pk"]
+
+    def save(self, *args, **kwargs):
+        if self._state.adding and not self.position and self.recipe_id:
+            self.position = _next_position(self.recipe.steps)
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return str(self.pk)

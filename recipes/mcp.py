@@ -21,11 +21,7 @@ MAX_TEXT = 512  # matches max_length on Recipe.description and Step.description
 
 
 def _recipe_data(recipe: models.Recipe) -> dict:
-    data = dict(serializers.RecipeSerializer(recipe).data)
-    # Steps have no position field, so keep them in the order they were saved.
-    data["steps"] = sorted(data["steps"], key=lambda s: s["id"])
-    data["ingredients"] = sorted(data["ingredients"], key=lambda i: i["id"])
-    return data
+    return dict(serializers.RecipeSerializer(recipe).data)
 
 
 class RecipeTools(MCPToolset):
