@@ -40,6 +40,7 @@ dependencies = [
   "django-fsm-2",
   "django-fsm-admin2",
   "django-fsm-log",
+  "django-mcp-server",
   "django-model-utils",
   "django-storages",
   "djangorestframework",
@@ -50,6 +51,7 @@ dependencies = [
   "googletrans",
   "gunicorn",
   "inflection",
+  "mcp<2",  # django-mcp-server needs FastMCP from mcp 1.x
   "minestrone",
   "openfoodfacts",
   "pillow",

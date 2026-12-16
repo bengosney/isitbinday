@@ -43,7 +43,16 @@ def parse_isoduration(s: str) -> timedelta:
     return timedelta(days=int(days), hours=int(hours), minutes=int(minutes), seconds=int(seconds))
 
 
+MAX_PAGE_BYTES = 5 * 1024 * 1024
+
+
 @lru_cache
 def get_raw_html(url: str) -> str:
-    r = requests.get(url)
-    return r.text
+    with requests.get(url, timeout=(5, 15), stream=True) as r:
+        r.raise_for_status()
+        body = b""
+        for chunk in r.iter_content(64 * 1024):
+            body += chunk
+            if len(body) > MAX_PAGE_BYTES:
+                raise ValueError("Page is too large to import")
+        return body.decode(r.encoding or r.apparent_encoding or "utf-8", errors="replace")

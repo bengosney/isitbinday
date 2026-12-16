@@ -30,6 +30,7 @@ urlpatterns = [
     path("api/recipes/", include(recipes_router.urls)),
     path("api/auth/", include("rest_framework.urls", namespace="rest_framework")),
     path("api/accounts/", include(("accounts.urls", "accounts"), namespace="accounts")),
+    path("", include("mcp_server.urls")),
     path("admin/", admin.site.urls),
     path(
         "openapi/",
