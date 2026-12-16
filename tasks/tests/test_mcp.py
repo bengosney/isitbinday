@@ -49,7 +49,7 @@ def test_list_matches_the_app(tools, user):
     tools.create_task("Later", show_after=(timezone.localdate() + timedelta(days=3)).isoformat())
     archived = Task.objects.create(owner=user, title="Old", state=Task.STATE_DONE, archived=Task.ARCHIVE_STATE_ARCHIVED)
     assert [t["title"] for t in tools.list_tasks()] == ["Visible"]
-    assert {t["title"] for t in tools.list_tasks(include_upcoming=True)} == {"Visible", "Later"}
+    assert [t["title"] for t in tools.list_tasks(include_upcoming=True)] == ["Visible", "Later"]
     with pytest.raises(ValueError):
         tools.get_task(archived.pk)
 
@@ -123,3 +123,54 @@ def test_done_on_repeating_task_returns_next(tools):
 def test_anonymous_is_refused():
     with pytest.raises(PermissionError):
         TaskTools(request=SimpleNamespace(user=AnonymousUser())).list_tasks()
+
+
+@pytest.mark.django_db
+def test_show_after_is_a_date_on_create(tools):
+    created = tools.create_task("Bins")
+    assert created["show_after"] == timezone.localdate().isoformat()
+    assert tools.get_task(created["id"])["show_after"] == created["show_after"]
+
+
+@pytest.mark.django_db
+def test_long_title_is_rejected_not_cut(tools):
+    with pytest.raises(ValueError):
+        tools.create_task("x" * 256)
+    task = tools.create_task("Bins")
+    with pytest.raises(ValueError):
+        tools.update_task(task["id"], title="x" * 256)
+    assert tools.get_task(task["id"])["title"] == "Bins"
+
+
+@pytest.mark.django_db
+def test_done_with_stored_bad_repeats_explains(tools, user):
+    # Saved before this validation existed, or through the REST API
+    task = Task.objects.create(owner=user, title="Bins", repeats="every tuesday")
+    with pytest.raises(ValueError, match="update_task"):
+        tools.change_task_state(task.pk, "done")
+    assert Task.objects.get(pk=task.pk).state == "todo"
+    assert Task.objects.count() == 1
+
+
+@pytest.mark.django_db
+def test_update_only_writes_changed_fields(tools):
+    task = tools.create_task("Bins")
+    stale = Task.objects.get(pk=task["id"])
+    tools.change_task_state(task["id"], "start")
+    # An update made from an instance loaded before the state change mustn't undo it
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(TaskTools, "_task", lambda self, task_id: stale)
+        tools.update_task(task["id"], effort=3)
+    fresh = Task.objects.get(pk=task["id"])
+    assert fresh.state == "doing"
+    assert fresh.effort == 3
+
+
+@pytest.mark.django_db
+def test_next_task_is_the_copy_done_created(tools, user):
+    task = tools.create_task("Bins", repeats="1 week")
+    result = tools.change_task_state(task["id"], "done")
+    copy = Task.objects.get(pk=result["next_task"]["id"])
+    assert copy.title == "Bins"
+    assert copy.repeats == "1 week"
+    assert Task.objects.filter(title="Bins").count() == 2

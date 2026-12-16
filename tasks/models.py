@@ -130,6 +130,7 @@ class Task(StateMixin, OwnedTimeStampedModel, SaveContextManagerMixin):
             next.show_after = r.parse(f"in {self.repeats}")
 
             next.save()
+            self.next_task = next
 
     @transition(
         field=state,

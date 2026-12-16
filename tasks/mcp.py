@@ -31,7 +31,7 @@ def _task_data(task: Task) -> dict:
         "title": task.title,
         "state": task.state,
         "due_date": task.due_date.isoformat() if task.due_date else None,
-        "show_after": task.show_after.isoformat() if task.show_after else None,
+        "show_after": _as_date(task.show_after),
         "effort": task.effort,
         "repeats": task.repeats,
         "blocked_by": task.blocked_by_id,
@@ -46,6 +46,22 @@ def _parse_date(value: str, field: str) -> date | None:
         return date.fromisoformat(value)
     except ValueError as e:
         raise ValueError(f"{field} must be a date like 2026-12-31, not {value!r}") from e
+
+
+def _clean_title(title: str) -> str:
+    title = title.strip()
+    if not title:
+        raise ValueError("A task needs a title")
+    if len(title) > 255:
+        raise ValueError("Task titles can be at most 255 characters")
+    return title
+
+
+def _as_date(value):
+    """show_after defaults to a datetime (timezone.now) until the row is reloaded."""
+    if isinstance(value, datetime):
+        value = timezone.localtime(value).date() if timezone.is_aware(value) else value.date()
+    return value.isoformat() if value else None
 
 
 def _check_repeats(repeats: str) -> None:
@@ -121,12 +137,10 @@ class TaskTools(MCPToolset):
         "1 month". It's counted from when the task is done, not from a fixed schedule.
         blocked_by is the id of another of my tasks that has to be done first.
         """
-        if not title.strip():
-            raise ValueError("A task needs a title")
         _check_repeats(repeats)
         task = Task(
             owner=self._user(),
-            title=title.strip()[:255],
+            title=_clean_title(title),
             due_date=_parse_date(due_date, "due_date"),
             repeats=repeats.strip(),
             effort=effort,
@@ -153,22 +167,30 @@ class TaskTools(MCPToolset):
         To move a task between todo, doing, done and canceled, use change_task_state.
         """
         task = self._task(task_id)
+        changed = []
         if title is not None:
-            if not title.strip():
-                raise ValueError("A task needs a title")
-            task.title = title.strip()[:255]
+            task.title = _clean_title(title)
+            changed.append("title")
         if due_date is not None:
             task.due_date = _parse_date(due_date, "due_date")
+            changed.append("due_date")
         if repeats is not None:
             _check_repeats(repeats)
             task.repeats = repeats.strip()
+            changed.append("repeats")
         if effort is not None:
             task.effort = effort
+            changed.append("effort")
         if show_after is not None:
             task.show_after = _parse_date(show_after, "show_after") or timezone.localdate()
+            changed.append("show_after")
         if blocked_by is not None:
             task.blocked_by = self._blocker(blocked_by, task)
-        task.save()
+            changed.append("blocked_by")
+        if changed:
+            # Only write what changed, so a state change or edit happening at the same time isn't overwritten.
+            # (With update_fields, a task deleted in the meantime errors instead of being recreated.)
+            task.save(update_fields=[*changed, "last_updated"])
         return _task_data(task)
 
     def change_task_state(self, task_id: int, action: TaskAction) -> dict:
@@ -176,10 +198,16 @@ class TaskTools(MCPToolset):
 
         Marking a repeating task done also schedules its next copy; that's returned as next_task.
         """
-        task = self._task(task_id)
-        before = set(Task.objects.for_user(task.owner).values_list("pk", flat=True))
+        self._task(task_id)  # 404s for tasks that aren't mine
         try:
             with transaction.atomic():
+                # Lock the row so two "done"s at once can't both schedule a next copy
+                task = self._tasks().select_for_update().get(pk=task_id)
+                if action == "done" and task.repeats:
+                    try:
+                        _check_repeats(task.repeats)
+                    except ValueError as e:
+                        raise ValueError(f"{e} Fix it with update_task before marking this task done.") from None
                 getattr(task, ACTIONS[action])()
                 task.save()
         except TransitionNotAllowed as e:
@@ -189,8 +217,7 @@ class TaskTools(MCPToolset):
             ) from e
 
         result = {"task": _task_data(task)}
-        if action == "done" and task.repeats:
-            new = Task.objects.for_user(task.owner).exclude(pk__in=before).order_by("-pk").first()
-            if new is not None:
-                result["next_task"] = _task_data(new)
+        next_task = getattr(task, "next_task", None)
+        if next_task is not None:
+            result["next_task"] = _task_data(next_task)
         return result
