@@ -10,6 +10,7 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.views import View
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import User
+from django.db import IntegrityError, transaction
 from django.db.models import Q
 
 # Third Party
@@ -31,6 +32,10 @@ logger = logging.getLogger(__name__)
 GMAIL_DOMAINS = ("gmail.com", "googlemail.com")
 
 
+class UsernameTakenError(Exception):
+    """A Google sign-up's username is already used by an account with a different email."""
+
+
 def google_email_aliases(email: str) -> list[str]:
     """Every address that means the same Google account (gmail.com and googlemail.com are interchangeable)."""
     local, _, domain = email.strip().rpartition("@")
@@ -40,17 +45,18 @@ def google_email_aliases(email: str) -> list[str]:
 
 
 def find_user_for_google_email(email: str) -> User | None:
-    """The existing user for a Google address, matched on email or username, ignoring case and gmail aliases.
+    """The existing user whose email is this Google address, ignoring case and gmail aliases.
 
+    Only the email field counts: a username is just a name someone picked, not proof they own the address.
     If more than one matches, prefer an active account, then the oldest.
     """
     query = Q()
     for alias in google_email_aliases(email):
-        query |= Q(email__iexact=alias) | Q(username__iexact=alias)
-    matches = get_user_model().objects.filter(query).order_by("-is_active", "pk")
+        query |= Q(email__iexact=alias)
+    matches = list(get_user_model().objects.filter(query).order_by("-is_active", "pk")[:2])
     if len(matches) > 1:
-        logger.warning("%d users match Google address %s; using user %s", len(matches), email, matches[0].pk)
-    return matches.first()
+        logger.warning("Several users share a Google address; using user %s", matches[0].pk)
+    return matches[0] if matches else None
 
 
 def user_for_google_email(email: str, first_name: str = "", last_name: str = "") -> User:
@@ -60,13 +66,21 @@ def user_for_google_email(email: str, first_name: str = "", last_name: str = "")
     """
     user = find_user_for_google_email(email)
     if user is None:
-        user = get_user_model().objects.create(
-            email=email,
-            username=email,
-            first_name=first_name,
-            last_name=last_name,
-            is_active=True,
-        )
+        try:
+            with transaction.atomic():
+                user = get_user_model().objects.create(
+                    email=email,
+                    username=email,
+                    first_name=first_name,
+                    last_name=last_name,
+                    is_active=True,
+                )
+        except IntegrityError:
+            # Another request signed the same person up first; use that account. If nothing matches the
+            # email, the username is taken by someone else, and that account isn't ours to sign in to.
+            user = find_user_for_google_email(email)
+            if user is None:
+                raise UsernameTakenError(email) from None
 
     if not user.is_active:
         user.is_active = True
@@ -111,7 +125,12 @@ class GoogleJWTLogin(APIView):
         except Exception as e:
             return Response({"error": f"Invalid token: {e}"}, status=status.HTTP_400_BAD_REQUEST)
 
-        user = user_for_google_email(email, first_name, last_name)
+        try:
+            user = user_for_google_email(email, first_name, last_name)
+        except UsernameTakenError:
+            return Response(
+                {"error": "That username is already taken by another account"}, status=status.HTTP_400_BAD_REQUEST
+            )
 
         refresh = RefreshToken.for_user(user)
         return Response(
@@ -159,7 +178,7 @@ class GoogleSessionLogin(View):
         # attach whatever the user then authorises (e.g. Claude) to a new, empty account.
         user = find_user_for_google_email(email)
         if user is None or not user.is_active:
-            logger.info("Google sign-in for %s matched no active account", email)
+            logger.info("Google sign-in matched no active account")
             return JsonResponse(
                 {"error": f"There's no active Is it bin day account for {email}. Sign in with your username instead."},
                 status=403,

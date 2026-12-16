@@ -116,3 +116,34 @@ def test_google_login_googlemail_token_finds_gmail_account(settings):
             response = APIClient().post(reverse("accounts:google-login"), {"token": "valid"})
     assert response.status_code == 200
     assert user_model.objects.count() == 1
+
+
+@pytest.mark.django_db
+def test_google_login_signup_race_uses_existing_account(settings):
+    # Another request creates the user between our lookup and our insert
+    user_model = get_user_model()
+    existing = user_model.objects.create_user(username="new@example.com", email="new@example.com", password="pass")
+    settings.GOOGLE_OAUTH_CLIENT_ID = "fake-client-id"
+    with (
+        mock.patch("accounts.views.find_user_for_google_email", side_effect=[None, existing]),
+        mock.patch("accounts.views.id_token.verify_oauth2_token", return_value={"email": "new@example.com"}),
+        mock.patch("accounts.views.google_requests.Request"),
+    ):
+        response = APIClient().post(reverse("accounts:google-login"), {"token": "valid"})
+    assert response.status_code == 200
+    assert user_model.objects.count() == 1
+
+
+@pytest.mark.django_db
+def test_google_login_does_not_take_over_a_username(settings):
+    # Someone else picked this address as their username; Google sign-up mustn't log into their account
+    user_model = get_user_model()
+    user_model.objects.create_user(username="new@example.com", email="other@example.com", password="pass")
+    settings.GOOGLE_OAUTH_CLIENT_ID = "fake-client-id"
+    with (
+        mock.patch("accounts.views.id_token.verify_oauth2_token", return_value={"email": "new@example.com"}),
+        mock.patch("accounts.views.google_requests.Request"),
+    ):
+        response = APIClient().post(reverse("accounts:google-login"), {"token": "valid"})
+    assert response.status_code == 400
+    assert "access" not in response.json()

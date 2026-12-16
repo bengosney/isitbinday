@@ -71,11 +71,16 @@ class RecipeAdmin(admin.ModelAdmin):
         StepInline,
     ]
 
-    def save_model(self, request, obj, form, change):
-        super().save_model(request, obj, form, change)
-        if change and "owner" in form.changed_data:
-            # Ingredients, steps and units are owned too, so move them with the recipe
-            obj.move_to_owner(obj.owner)
+    def save_related(self, request, form, formsets, change):
+        # Runs after the inline ingredients and steps are saved, so they can't undo the move.
+        # Ingredients, steps and units are owned too, so keep them with the recipe's owner;
+        # this also gives new inline rows an owner, which the inline forms don't set.
+        super().save_related(request, form, formsets, change)
+        recipe = form.instance
+        if recipe.owner is not None and (
+            "owner" in form.changed_data or any(formset.new_objects for formset in formsets)
+        ):
+            recipe.move_to_owner(recipe.owner)
 
 
 class UnitAdminForm(forms.ModelForm):

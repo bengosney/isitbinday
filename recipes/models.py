@@ -1,5 +1,6 @@
 # Django
 from django.db import models, transaction
+from django.utils import timezone
 from django.urls import reverse
 from django.utils.translation import gettext as _
 
@@ -88,7 +89,7 @@ class Recipe(OwnedTimeStampedModel):
                 ingredient.unit, _ = Unit.objects.get_or_create(owner=owner, name=ingredient.unit.name)
                 ingredient.owner = owner
                 ingredient.save(update_fields=["owner", "unit", "last_updated"])
-            self.steps.update(owner=owner)
+            self.steps.update(owner=owner, last_updated=timezone.now())
 
 
 class Unit(OwnedTimeStampedModel):

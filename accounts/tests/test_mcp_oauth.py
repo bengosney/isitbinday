@@ -328,13 +328,11 @@ def test_google_session_login_never_creates_accounts(settings):
         ({"email": "ben@googlemail.com"}, "ben@gmail.com"),
         ({"email": "ben@gmail.com"}, "ben@googlemail.com"),
         ({"email": "Ben@Example.com"}, "ben@example.com"),
-        ({"email": ""}, "ben@gmail.com"),  # username-only account, username is the address
     ],
-    ids=["gmail-to-googlemail", "googlemail-to-gmail", "case", "username"],
+    ids=["gmail-to-googlemail", "googlemail-to-gmail", "case"],
 )
 def test_google_session_login_finds_existing_account(settings, stored, google):
-    username = stored["email"] or "ben@gmail.com"
-    user = get_user_model().objects.create_user(username, email=stored["email"], password="pw")
+    user = get_user_model().objects.create_user("ben", email=stored["email"], password="pw")
     client, response = _google_session_login(settings, google)
     assert response.status_code == 200, response.content
     assert client.session["_auth_user_id"] == str(user.pk)
@@ -358,3 +356,12 @@ def test_google_session_login_prefers_active_account_when_several_match(settings
     client, response = _google_session_login(settings, "ben@gmail.com")
     assert response.status_code == 200
     assert client.session["_auth_user_id"] == str(active.pk)
+
+
+@pytest.mark.django_db
+def test_google_session_login_ignores_usernames(settings):
+    # Anyone can pick a username that looks like an email; only the email field counts
+    get_user_model().objects.create_user("ben@gmail.com", email="", password="pw")
+    client, response = _google_session_login(settings, "ben@gmail.com")
+    assert response.status_code == 403
+    assert "_auth_user_id" not in client.session

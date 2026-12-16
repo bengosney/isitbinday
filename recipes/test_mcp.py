@@ -11,7 +11,7 @@ from rest_framework.test import APIClient
 # Locals
 from .mcp import RecipeTools
 from .extrators import SchemaOrg, YoastSchemaGraph
-from .models import Recipe, Unit
+from .models import Recipe, Step, Unit
 
 
 class RecipeToolsTestCase(TestCase):
@@ -149,6 +149,14 @@ class ImportAtomicityTestCase(TestCase):
         self.assertFalse(Recipe.objects.exists())
 
 
+_PLAIN_STATIC = override_settings(
+    STORAGES={
+        "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+        "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
+    }
+)
+
+
 class MoveToOwnerTestCase(TestCase):
     def setUp(self):
         self.old = User.objects.create_user("old", password="pw")
@@ -177,36 +185,65 @@ class MoveToOwnerTestCase(TestCase):
         self.recipe.move_to_owner(self.new)
         self._assert_all_owned_by(self.new)
         self.assertEqual(Unit.objects.filter(owner=self.new, name="g").count(), 1)
+        self.assertTrue(all(s.last_updated >= self.recipe.last_updated for s in self.recipe.steps.all()))
         tools = RecipeTools(request=SimpleNamespace(user=self.new))
         self.assertEqual([r["name"] for r in tools.list_recipes()], ["Toast"])
 
-    @override_settings(
-        STORAGES={
-            "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
-            "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
-        }
-    )
-    def test_admin_owner_change_moves_everything(self):
+    def _admin_post(self, **changes):
+        """Submit the recipe's admin page the way a browser would, with every inline row as shown."""
         client = APIClient()
         client.force_login(self.admin)
         url = f"/admin/recipes/recipe/{self.recipe.pk}/change/"
         page = client.get(url)
         self.assertContains(page, 'name="owner"')
+
+        def value(form, name):
+            v = form[name].value()
+            return "" if v is None else str(v)
+
         form = page.context["adminform"].form
-        data = {k: v for k, v in form.initial.items() if k in form.fields and v is not None}
-        data.update({"owner": self.new.pk, "time": "0", "description": ""})
+        data = {name: value(form, name) for name in form.fields}
+        new_step = changes.pop("new_step", None)
+        data.update({k: str(v) for k, v in changes.items()})
         for inline in page.context["inline_admin_formsets"]:
-            prefix = inline.formset.prefix
+            formset = inline.formset
+            rows = list(formset.initial_forms)
+            for i, row in enumerate(rows):
+                for name in row.fields:
+                    data[f"{formset.prefix}-{i}-{name}"] = value(row, name)
+            total = len(rows)
+            if new_step and formset.model is Step:
+                data[f"{formset.prefix}-{total}-description"] = new_step
+                data[f"{formset.prefix}-{total}-recipe"] = str(self.recipe.pk)
+                total += 1
             data.update(
                 {
-                    f"{prefix}-TOTAL_FORMS": "0",
-                    f"{prefix}-INITIAL_FORMS": "0",
-                    f"{prefix}-MIN_NUM_FORMS": "0",
-                    f"{prefix}-MAX_NUM_FORMS": "1000",
+                    f"{formset.prefix}-TOTAL_FORMS": str(total),
+                    f"{formset.prefix}-INITIAL_FORMS": str(len(rows)),
+                    f"{formset.prefix}-MIN_NUM_FORMS": "0",
+                    f"{formset.prefix}-MAX_NUM_FORMS": "1000",
                 }
             )
-        response = client.post(url, data)
-        self.assertEqual(
-            response.status_code, 302, getattr(response, "context", None) and response.context["adminform"].form.errors
-        )
+        return client.post(url, data)
+
+    @_PLAIN_STATIC
+    def test_admin_owner_change_moves_everything(self):
+        # The inline rows are posted back still showing the old owner; they mustn't win
+        response = self._admin_post(owner=self.new.pk, new_step="Eat it.")
+        self.assertEqual(response.status_code, 302, response.context and response.context["errors"])
         self._assert_all_owned_by(self.new)
+        self.assertEqual(self.recipe.steps.count(), 3)
+
+    @_PLAIN_STATIC
+    def test_admin_new_inline_rows_get_the_recipe_owner(self):
+        response = self._admin_post(new_step="Eat it.")
+        self.assertEqual(response.status_code, 302, response.context and response.context["errors"])
+        self.assertEqual(self.recipe.steps.get(description="Eat it.").owner, self.old)
+
+    @_PLAIN_STATIC
+    def test_admin_owner_change_with_name_clash_is_a_form_error(self):
+        RecipeTools(request=SimpleNamespace(user=self.new)).create_recipe(name="Toast", ingredients=[], steps=[])
+        response = self._admin_post(owner=self.new.pk)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("already exists", str(response.context["errors"]))
+        self._assert_all_owned_by(self.old)
