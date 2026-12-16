@@ -1,3 +1,6 @@
+# Standard Library
+from datetime import timedelta
+
 # Django
 from django.db import models, transaction
 from django.utils import timezone
@@ -63,7 +66,7 @@ class Ingredient(OwnedTimeStampedModel):
 
 class Recipe(OwnedTimeStampedModel):
     name = models.CharField(_("Name"), max_length=255)
-    time = models.DurationField(_("Time to cook"), default=0)
+    time = models.DurationField(_("Time to cook"), default=timedelta)
     description = models.TextField(_("Description"), max_length=512, default="", blank=True)
     slug = AutoSlugField(_("Slug"), populate_from=("name",))
     link = models.URLField(_("Original URL"), max_length=200, default="", blank=True)
