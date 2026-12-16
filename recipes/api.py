@@ -11,7 +11,7 @@ from tasks.permissions import IsOwner
 
 # Locals
 from . import models, serializers
-from .extrators import SchemaOrg, YoastSchemaGraph
+from .extrators import import_recipes_from_url
 
 
 class BaseViewSet(viewsets.ModelViewSet):
@@ -38,6 +38,19 @@ class RecipeViewSet(BaseViewSet):
     permission_classes = [permissions.IsAuthenticated, IsOwner]
     lookup_field = "slug"
 
+    def get_serializer_class(self):
+        # The list is for browsing; fetch a recipe by slug for its ingredients and steps
+        if self.action == "list":
+            return serializers.RecipeListSerializer
+        return serializers.RecipeSerializer
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        if self.action != "list":
+            # A single recipe is returned with its ingredients and steps
+            queryset = queryset.prefetch_related("ingredients__unit", "steps")
+        return queryset
+
     @action(detail=False, methods=["put", "post"])
     def from_url(self, request):
         user = request.user
@@ -47,13 +60,7 @@ class RecipeViewSet(BaseViewSet):
         serializer = serializers.RecipeURLSerializer(data=request.data)
         if not serializer.is_valid():
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-        url = serializer.validated_data["url"]
-        found = 0
-        for extractor_class in [SchemaOrg, YoastSchemaGraph]:
-            found = extractor_class(user).extract(url)
-            if found:
-                break
-
+        found = import_recipes_from_url(user, serializer.validated_data["url"])
         return Response({"found": found})
 
 

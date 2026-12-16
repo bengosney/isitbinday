@@ -104,13 +104,21 @@ class CreateRecipeValidationTestCase(TestCase):
             self._create(steps=["x" * 513])
         self.assertFalse(Recipe.objects.exists())
 
-    def test_rejects_duplicate_ingredient(self):
-        with self.assertRaises(ValueError):
-            self._create(ingredients=[{"name": "bread", "quantity": 1}, {"name": "bread", "quantity": 1}])
+    def test_allows_repeated_ingredient_and_step(self):
+        # e.g. "salt" for the water and again to season, or "Stir." more than once
+        data = self._create(
+            ingredients=[
+                {"name": "salt", "quantity": 1, "unit": "tsp"},
+                {"name": "salt", "quantity": 2, "unit": "tsp"},
+            ],
+            steps=["Stir.", "Rest.", "Stir."],
+        )
+        self.assertEqual([i["quantity"] for i in data["ingredients"]], ["1.00", "2.00"])
+        self.assertEqual([s["description"] for s in data["steps"]], ["Stir.", "Rest.", "Stir."])
 
     def test_rejects_too_many_steps(self):
         with self.assertRaises(ValueError):
-            self._create(steps=[f"Step {i}" for i in range(101)])
+            self._create(steps=[f"Step {i}" for i in range(201)])
 
     def test_steps_keep_their_order(self):
         steps = ["Zest the lemon.", "Add the butter.", "Mix."]

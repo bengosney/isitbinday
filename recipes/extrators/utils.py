@@ -1,7 +1,7 @@
 # Standard Library
 import fractions
+import re
 from datetime import timedelta
-from functools import lru_cache
 from unicodedata import normalize
 
 # Third Party
@@ -46,7 +46,6 @@ def parse_isoduration(s: str) -> timedelta:
 MAX_PAGE_BYTES = 5 * 1024 * 1024
 
 
-@lru_cache
 def get_raw_html(url: str) -> str:
     with requests.get(url, timeout=(5, 15), stream=True) as r:
         r.raise_for_status()
@@ -56,3 +55,37 @@ def get_raw_html(url: str) -> str:
             if len(body) > MAX_PAGE_BYTES:
                 raise ValueError("Page is too large to import")
         return body.decode(r.encoding or r.apparent_encoding or "utf-8", errors="replace")
+
+
+COUNTED_RE = re.compile(r"^([\d\.\/]+)\s+(\S.*)$")
+INGREDIENT_RE = re.compile(r"^(([\d\.\/]+)\s*([\w,\.]+))\s+(.+)$")
+
+
+def parse_ingredient(text: str):
+    """Turn "2 tbsp soy sauce" into name, quantity and unit. Anything without a known unit counts as "of"."""
+    # Locals
+    from ..models import Unit
+    from ..services import DEFAULT_UNIT, IngredientData
+
+    norm = un_unicode(text).strip()
+    matches = INGREDIENT_RE.match(norm)
+    if not matches:
+        if counted := COUNTED_RE.match(norm):  # "2 eggs"
+            return IngredientData(name=counted[2], quantity=float(fractions.Fraction(counted[1])), unit=DEFAULT_UNIT)
+        return IngredientData(name=norm, quantity=1, unit=DEFAULT_UNIT)
+    quantity = float(fractions.Fraction(matches[2]))
+    if Unit.is_unit(matches[3]):
+        return IngredientData(name=matches[4], quantity=quantity, unit=matches[3])
+    return IngredientData(name=f"{matches[3]} {matches[4]}", quantity=quantity, unit=DEFAULT_UNIT)
+
+
+def import_recipes_from_url(owner, url: str) -> int:
+    """Fetch the page once and save every recipe on it, trying each format in turn. Returns how many were found."""
+    # Locals
+    from . import SchemaOrg, YoastSchemaGraph
+
+    raw_html = get_raw_html(url)
+    for extractor_class in (SchemaOrg, YoastSchemaGraph):
+        if found := extractor_class(owner).parse(raw_html, url):
+            return found
+    return 0

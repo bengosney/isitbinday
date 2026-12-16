@@ -1,3 +1,6 @@
+# Standard Library
+from datetime import timedelta
+
 # Django
 from django.db import models, transaction
 from django.utils import timezone
@@ -12,15 +15,34 @@ from django_extensions.db.fields import AutoSlugField
 from utils.models import OwnedTimeStampedModel
 
 
+def _save_at_end(row, related_name, save, *args, **kwargs):
+    """Save a row added on its own (e.g. through the ingredient or step endpoints) at the end of its list.
+
+    The recipe row is locked first (the same lock save_recipe takes when it replaces a list), so two
+    rows added at once can't get the same position or land in the middle of a replacement.
+    """
+    if not (row._state.adding and not row.position and row.recipe_id):
+        return save(*args, **kwargs)
+    with transaction.atomic():
+        Recipe.objects.select_for_update().filter(pk=row.recipe_id).exists()
+        siblings = getattr(Recipe(pk=row.recipe_id), related_name)
+        row.position = (siblings.aggregate(m=models.Max("position"))["m"] or 0) + 1
+        return save(*args, **kwargs)
+
+
 class Ingredient(OwnedTimeStampedModel):
     unit = models.ForeignKey("recipes.unit", related_name="ingredients", on_delete=models.CASCADE)
     recipe = models.ForeignKey("recipes.recipe", related_name="ingredients", on_delete=models.CASCADE)
 
     name = models.CharField(max_length=255)
     quantity = models.DecimalField(max_digits=10, decimal_places=2)
+    position = models.PositiveIntegerField(default=0, db_default=0, blank=True)
 
     class Meta:
-        unique_together = [["owner", "name", "recipe"]]
+        ordering = ["position", "pk"]
+
+    def save(self, *args, **kwargs):
+        return _save_at_end(self, "ingredients", super().save, *args, **kwargs)
 
     def __str__(self):
         return str(self.name)
@@ -63,13 +85,14 @@ class Ingredient(OwnedTimeStampedModel):
 
 class Recipe(OwnedTimeStampedModel):
     name = models.CharField(_("Name"), max_length=255)
-    time = models.DurationField(_("Time to cook"), default=0)
+    time = models.DurationField(_("Time to cook"), default=timedelta)
     description = models.TextField(_("Description"), max_length=512, default="", blank=True)
     slug = AutoSlugField(_("Slug"), populate_from=("name",))
     link = models.URLField(_("Original URL"), max_length=200, default="", blank=True)
 
     class Meta:
         unique_together = [["owner", "name"]]
+        ordering = ["name"]
 
     def __str__(self):
         return str(self.name)
@@ -156,9 +179,13 @@ class Unit(OwnedTimeStampedModel):
 class Step(OwnedTimeStampedModel):
     recipe = models.ForeignKey("recipes.recipe", related_name="steps", on_delete=models.CASCADE)
     description = models.TextField(max_length=512)
+    position = models.PositiveIntegerField(default=0, db_default=0, blank=True)
 
     class Meta:
-        unique_together = [["owner", "description", "recipe"]]
+        ordering = ["position", "pk"]
+
+    def save(self, *args, **kwargs):
+        return _save_at_end(self, "steps", super().save, *args, **kwargs)
 
     def __str__(self):
         return str(self.pk)
