@@ -151,23 +151,34 @@ class Task(StateMixin, OwnedTimeStampedModel, SaveContextManagerMixin):
 
     @classmethod
     def auto_archive(cls, before, owner=None):
-        """Archive done and cancelled tasks finished on or before ``before``; only ``owner``'s if given.
+        """Archive done and cancelled tasks finished on or before the date ``before``; only ``owner``'s if given.
 
         Tasks cancelled before cancel() recorded ``completed`` fall back to when they were last updated.
+        Returns how many tasks this call archived.
         """
-        finished = Q(state__in=[cls.STATE_DONE, cls.STATE_CANCELED], completed__lte=before) | Q(
-            state=cls.STATE_CANCELED, completed__isnull=True, last_updated__lte=before
+        if isinstance(before, datetime):
+            before = before.date()
+        # Compare dates, so anything finished during the cutoff day counts too
+        finished = Q(state__in=[cls.STATE_DONE, cls.STATE_CANCELED], completed__date__lte=before) | Q(
+            state=cls.STATE_CANCELED, completed__isnull=True, last_updated__date__lte=before
         )
-        tasks = cls.objects.filter(finished).exclude(archived=cls.ARCHIVE_STATE_ARCHIVED)
+        candidates = cls.objects.filter(finished).exclude(archived=cls.ARCHIVE_STATE_ARCHIVED)
         if owner is not None:
-            tasks = tasks.filter(owner=owner)
+            candidates = candidates.filter(owner=owner)
 
-        for task in tasks:
-            with suppress(TransitionNotAllowed):
-                task.archive()
-                task.save()
-
-        return len(tasks)
+        count = 0
+        for pk in candidates.values_list("pk", flat=True):
+            with transaction.atomic():
+                # Lock and re-read, so a task archived by another run meanwhile isn't counted twice
+                task = cls.objects.select_for_update().filter(pk=pk, archived=cls.ARCHIVE_STATE_ACTIVE).first()
+                if task is None:
+                    continue
+                with suppress(TransitionNotAllowed):
+                    task.archive()
+                    # Only write the archive state, so an edit made meanwhile isn't overwritten
+                    task.save(update_fields=["archived", "last_updated"])
+                    count += 1
+        return count
 
     @property
     def previous_state(self):

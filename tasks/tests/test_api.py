@@ -100,6 +100,7 @@ def test_archived_list_only_has_archived_tasks(api_client, user):
     assert [t["title"] for t in response.json()["results"]] == ["Archived"]
 
 
+@pytest.mark.django_db
 @pytest.mark.parametrize("method", ["get", "post"])
 def test_auto_archive_only_touches_my_tasks(api_client, user, method):
     long_ago = timezone.now() - datetime.timedelta(days=10)
@@ -133,3 +134,38 @@ def test_old_cancelled_tasks_without_completed_get_auto_archived(user):
 
     Task.auto_archive(timezone.localdate() - datetime.timedelta(days=3), owner=user)
     assert Task.objects.get(pk=task.pk).archived == Task.ARCHIVE_STATE_ARCHIVED
+
+
+@pytest.mark.django_db
+def test_auto_archive_includes_the_cutoff_day(user):
+    cutoff = timezone.localdate() - datetime.timedelta(days=3)
+    late_on_cutoff_day = timezone.make_aware(datetime.datetime.combine(cutoff, datetime.time(18, 0)))
+    task = Task.objects.create(owner=user, title="Bins", state=Task.STATE_DONE, completed=late_on_cutoff_day)
+    assert Task.auto_archive(cutoff, owner=user) == 1
+    assert Task.objects.get(pk=task.pk).archived == Task.ARCHIVE_STATE_ARCHIVED
+
+
+@pytest.mark.django_db
+def test_auto_archive_counts_only_what_it_archived(user):
+    long_ago = timezone.now() - datetime.timedelta(days=10)
+    Task.objects.create(owner=user, title="Done", state=Task.STATE_DONE, completed=long_ago)
+    assert Task.auto_archive(timezone.localdate(), owner=user) == 1
+    assert Task.auto_archive(timezone.localdate(), owner=user) == 0
+
+
+@pytest.mark.django_db
+def test_auto_archive_keeps_other_fields(user, monkeypatch):
+    # An edit made after auto-archive picked the task mustn't be overwritten
+    long_ago = timezone.now() - datetime.timedelta(days=10)
+    task = Task.objects.create(owner=user, title="Old title", state=Task.STATE_DONE, completed=long_ago)
+    Task.objects.filter(pk=task.pk).update(title="New title")
+    Task.auto_archive(timezone.localdate(), owner=user)
+    fresh = Task.objects.get(pk=task.pk)
+    assert fresh.archived == Task.ARCHIVE_STATE_ARCHIVED
+    assert fresh.title == "New title"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("days", ["soon", "-1"])
+def test_auto_archive_bad_days_is_a_400(api_client, days):
+    assert api_client.post(reverse("task-auto-archive"), {"days": days}, format="json").status_code == 400
