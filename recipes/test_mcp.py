@@ -10,7 +10,8 @@ from rest_framework.test import APIClient
 
 # Locals
 from .mcp import RecipeTools
-from .models import Recipe
+from .extrators import SchemaOrg
+from .models import Recipe, Unit
 
 
 class RecipeToolsTestCase(TestCase):
@@ -77,3 +78,51 @@ class MCPEndpointTestCase(TestCase):
     def test_requires_auth(self):
         response = APIClient().post("/api/mcp", {}, format="json")
         self.assertIn(response.status_code, (401, 403))
+
+
+class CreateRecipeValidationTestCase(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user("cook", password="pw")
+        self.tools = RecipeTools(request=SimpleNamespace(user=self.user))
+
+    def _create(self, **kwargs):
+        args = {
+            "name": "Toast",
+            "ingredients": [{"name": "bread", "quantity": 2, "unit": "of"}],
+            "steps": ["Toast it."],
+        }
+        args.update(kwargs)
+        return self.tools.create_recipe(**args)
+
+    def test_rejects_bad_link(self):
+        with self.assertRaises(ValueError):
+            self._create(link="not a url")
+        self.assertFalse(Recipe.objects.exists())
+
+    def test_rejects_long_step_instead_of_truncating(self):
+        with self.assertRaises(ValueError):
+            self._create(steps=["x" * 513])
+        self.assertFalse(Recipe.objects.exists())
+
+    def test_rejects_duplicate_ingredient(self):
+        with self.assertRaises(ValueError):
+            self._create(ingredients=[{"name": "bread", "quantity": 1}, {"name": "bread", "quantity": 1}])
+
+    def test_rejects_too_many_steps(self):
+        with self.assertRaises(ValueError):
+            self._create(steps=[f"Step {i}" for i in range(101)])
+
+    def test_steps_keep_their_order(self):
+        steps = ["Zest the lemon.", "Add the butter.", "Mix."]
+        self.assertEqual([s["description"] for s in self._create(steps=steps)["steps"]], steps)
+
+    def test_mcp_units_do_not_break_url_import(self):
+        # An "of" unit owned by another user used to make the extractors' unscoped
+        # Unit lookup raise MultipleObjectsReturned.
+        other = User.objects.create_user("other", password="pw")
+        Unit.objects.create(owner=other, name="of")
+        self._create()
+        html = """<script type="application/ld+json">{"@type": "Recipe", "name": "Soup",
+            "description": "", "recipeIngredient": ["1 of water"],
+            "recipeInstructions": [{"text": "Boil."}]}</script>"""
+        self.assertEqual(SchemaOrg(self.user).parse(html, "https://example.com/soup"), 1)

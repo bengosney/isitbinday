@@ -3,7 +3,9 @@ from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 
 # Django
-from django.db import transaction
+from django.core.exceptions import ValidationError
+from django.core.validators import URLValidator
+from django.db import IntegrityError, transaction
 from django.db.models import Q
 
 # Third Party
@@ -12,6 +14,18 @@ from mcp_server import MCPToolset
 # Locals
 from . import models, serializers
 from .extrators import SchemaOrg, YoastSchemaGraph
+
+MAX_INGREDIENTS = 100
+MAX_STEPS = 100
+MAX_TEXT = 512  # matches max_length on Recipe.description and Step.description
+
+
+def _recipe_data(recipe: models.Recipe) -> dict:
+    data = dict(serializers.RecipeSerializer(recipe).data)
+    # Steps have no position field, so keep them in the order they were saved.
+    data["steps"] = sorted(data["steps"], key=lambda s: s["id"])
+    data["ingredients"] = sorted(data["ingredients"], key=lambda i: i["id"])
+    return data
 
 
 class RecipeTools(MCPToolset):
@@ -52,7 +66,7 @@ class RecipeTools(MCPToolset):
         recipe = self._recipes().filter(slug=slug).first()
         if recipe is None:
             raise ValueError(f"No recipe with slug {slug!r}")
-        return dict(serializers.RecipeSerializer(recipe).data)
+        return _recipe_data(recipe)
 
     def import_recipe_from_url(self, url: str) -> dict:
         """Import a recipe from a web page into my recipes, using the page's schema.org recipe data."""
@@ -77,30 +91,72 @@ class RecipeTools(MCPToolset):
 
         ingredients is a list of objects with "name", "quantity" (a number) and "unit"
         (e.g. "g", "tbsp", "ml"; use "of" for countable things like "2 of eggs").
-        steps is the method, one string per step, in order.
+        Each ingredient name may appear once.
+        steps is the method, one string per step, in order. Each step must be different.
+        description and each step can be at most 512 characters.
         """
         user = self._user()
-        if models.Recipe.objects.filter(owner=user, name=name).exists():
-            raise ValueError(f"A recipe called {name!r} already exists")
+        self._validate(ingredients, steps, description, link)
 
-        with transaction.atomic():
-            recipe = models.Recipe.objects.create(
-                owner=user,
-                name=name,
-                description=description[:512],
-                time=timedelta(minutes=time_minutes),
-                link=link,
-            )
-            for item in ingredients:
-                try:
-                    quantity = Decimal(str(item.get("quantity", 0)))
-                except InvalidOperation as e:
-                    raise ValueError(f"Bad quantity for {item.get('name')!r}") from e
-                unit, _ = models.Unit.objects.get_or_create(owner=user, name=(item.get("unit") or "of").strip())
-                models.Ingredient.objects.create(
-                    owner=user, recipe=recipe, unit=unit, name=item["name"], quantity=quantity
+        try:
+            with transaction.atomic():
+                recipe = models.Recipe.objects.create(
+                    owner=user,
+                    name=name,
+                    description=description,
+                    time=timedelta(minutes=time_minutes),
+                    link=link,
                 )
-            for step in steps:
-                models.Step.objects.create(owner=user, recipe=recipe, description=step[:512])
+                for item in ingredients:
+                    unit, _ = models.Unit.objects.get_or_create(owner=user, name=(item.get("unit") or "of").strip())
+                    models.Ingredient.objects.create(
+                        owner=user,
+                        recipe=recipe,
+                        unit=unit,
+                        name=item["name"],
+                        quantity=Decimal(str(item.get("quantity", 0))),
+                    )
+                for step in steps:
+                    models.Step.objects.create(owner=user, recipe=recipe, description=step)
+        except IntegrityError as e:
+            if models.Recipe.objects.filter(owner=user, name=name).exists():
+                raise ValueError(f"A recipe called {name!r} already exists") from e
+            raise
 
-        return dict(serializers.RecipeSerializer(recipe).data)
+        return _recipe_data(recipe)
+
+    def _validate(self, ingredients: list[dict], steps: list[str], description: str, link: str) -> None:
+        if len(ingredients) > MAX_INGREDIENTS:
+            raise ValueError(f"At most {MAX_INGREDIENTS} ingredients")
+        if len(steps) > MAX_STEPS:
+            raise ValueError(f"At most {MAX_STEPS} steps")
+        if len(description) > MAX_TEXT:
+            raise ValueError(f"Description is longer than {MAX_TEXT} characters")
+        if link:
+            try:
+                URLValidator(schemes=["http", "https"])(link)
+            except ValidationError as e:
+                raise ValueError(f"Not a valid link: {link!r}") from e
+        self._validate_ingredients(ingredients)
+        self._validate_steps(steps)
+
+    def _validate_ingredients(self, ingredients: list[dict]) -> None:
+        names = set()
+        for item in ingredients:
+            name = item.get("name")
+            if not name:
+                raise ValueError("Every ingredient needs a name")
+            if name in names:
+                raise ValueError(f"Ingredient {name!r} is listed twice; combine them into one")
+            names.add(name)
+            try:
+                Decimal(str(item.get("quantity", 0)))
+            except InvalidOperation as e:
+                raise ValueError(f"Bad quantity for {name!r}") from e
+
+    def _validate_steps(self, steps: list[str]) -> None:
+        if len(set(steps)) != len(steps):
+            raise ValueError("Two steps have exactly the same text")
+        for i, step in enumerate(steps, 1):
+            if len(step) > MAX_TEXT:
+                raise ValueError(f"Step {i} is longer than {MAX_TEXT} characters")
