@@ -22,7 +22,7 @@ class ArchiveTaskListView(mixins.ListModelMixin, viewsets.GenericViewSet):
     def get_queryset(self):
         """This view should return a list of archived tasks for the currently
         authenticated user."""
-        return Task.objects.for_user(self.request.user)
+        return Task.objects.for_user(self.request.user).filter(archived=Task.ARCHIVE_STATE_ARCHIVED)
 
 
 class TaskViewSet(viewsets.ModelViewSet):
