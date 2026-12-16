@@ -1,6 +1,6 @@
 # Standard Library
 from collections import defaultdict
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 
 # Django
 from django.utils import timezone
@@ -40,11 +40,12 @@ class TaskViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         """This view should return a list of all tasks for the currently
         authenticated user."""
-        return (
-            Task.objects.for_user(self.request.user)
-            .exclude(archived=Task.ARCHIVE_STATE_ARCHIVED)
-            .filter(show_after__lte=datetime.today().date())
-        )
+        tasks = Task.objects.for_user(self.request.user).exclude(archived=Task.ARCHIVE_STATE_ARCHIVED)
+        if self.action == "list":
+            # Hide tasks until their show_after day in the list, but let them be fetched, edited and
+            # moved by id (e.g. from the upcoming list)
+            tasks = tasks.filter(show_after__lte=timezone.localdate())
+        return tasks
 
     @action(detail=False)
     def upcoming(self, request):

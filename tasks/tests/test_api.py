@@ -219,3 +219,13 @@ def test_show_after_can_be_set(api_client):
     later = (timezone.localdate() + datetime.timedelta(days=3)).isoformat()
     task = api_client.post(reverse("task-list"), {"title": "Later", "show_after": later}, format="json").json()
     assert task["show_after"] == later
+
+
+@pytest.mark.django_db
+def test_upcoming_task_can_be_fetched_and_edited(api_client, user):
+    later = Task.objects.create(owner=user, title="Later", show_after=timezone.localdate() + datetime.timedelta(days=5))
+    detail = reverse("task-detail", args=[later.pk])
+    assert api_client.get(detail).status_code == 200
+    assert api_client.patch(detail, {"title": "Later still"}, format="json").status_code == 200
+    assert api_client.get(reverse("task-do", args=[later.pk])).status_code == 200
+    assert [t["title"] for t in api_client.get(reverse("task-list")).json()["results"]] == []
