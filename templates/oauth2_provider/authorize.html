@@ -4,12 +4,17 @@
 
 {% block content %}
   {% if not error %}
+    <p class="account">
+      Signed in as <strong>{{ request.user.get_username }}</strong>
+      {% if request.user.email and request.user.email != request.user.get_username %}<span class="muted">({{ request.user.email }})</span>{% endif %}
+      <br><a href="{% url 'accounts:login' %}?next={{ request.get_full_path|urlencode }}">Use a different account</a>
+    </p>
     <h1>Allow {{ application.name }} to use your account?</h1>
     <p>It will be able to:</p>
     <ul>
       {% for scope in scopes_descriptions %}<li>{{ scope }}</li>{% endfor %}
     </ul>
-    <p class="muted">Signed in as {{ request.user.get_username }}. After you choose, you'll be sent to {{ form.redirect_uri.value }}</p>
+    <p class="muted">After you choose, you'll be sent to {{ form.redirect_uri.value }}</p>
     <form id="authorizationForm" method="post">
       {% csrf_token %}
       {% for field in form %}{% if field.is_hidden %}{{ field }}{% endif %}{% endfor %}

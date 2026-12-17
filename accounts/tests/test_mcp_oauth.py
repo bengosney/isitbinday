@@ -4,6 +4,7 @@
 import base64
 import hashlib
 import json
+import re
 import secrets
 from unittest import mock
 from urllib.parse import parse_qs, urlparse
@@ -367,3 +368,31 @@ def test_google_session_login_ignores_usernames(settings):
     client, response = _google_session_login(settings, "ben@gmail.com")
     assert response.status_code == 403
     assert "_auth_user_id" not in client.session
+
+
+@pytest.mark.django_db
+def test_authorize_page_shows_who_you_are_signed_in_as():
+    user = get_user_model().objects.create_user("cook", email="cook@example.com", password="pw")
+    client = Client()
+    client_id = _register(client, _discover(client))
+    client.force_login(user)
+
+    params = {
+        "response_type": "code",
+        "client_id": client_id,
+        "redirect_uri": CALLBACK,
+        "scope": "mcp",
+        "code_challenge": "x" * 43,
+        "code_challenge_method": "S256",
+    }
+    response = client.get(reverse("oauth2_provider:authorize"), params)
+
+    assert response.status_code == 200
+    page = response.content.decode()
+    assert "Signed in as <strong>cook</strong>" in page
+    assert "cook@example.com" in page
+    # Switching account goes via the login page and comes back to this same request
+    switch = urlparse(re.search(r'href="([^"]*)">Use a different account', page).group(1).replace("&amp;", "&"))
+    assert switch.path == reverse("accounts:login")
+    (next_url,) = parse_qs(switch.query)["next"]
+    assert parse_qs(urlparse(next_url).query)["client_id"] == [client_id]
