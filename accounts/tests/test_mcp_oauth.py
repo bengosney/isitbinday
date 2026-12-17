@@ -4,6 +4,7 @@
 import base64
 import hashlib
 import json
+import re
 import secrets
 from unittest import mock
 from urllib.parse import parse_qs, urlparse
@@ -15,6 +16,7 @@ from django.urls import reverse
 
 # Third Party
 import pytest
+from oauth2_provider.models import Grant
 
 CALLBACK = "https://claude.ai/api/mcp/auth_callback"
 MCP_URL = "http://testserver/api/mcp"
@@ -367,3 +369,76 @@ def test_google_session_login_ignores_usernames(settings):
     client, response = _google_session_login(settings, "ben@gmail.com")
     assert response.status_code == 403
     assert "_auth_user_id" not in client.session
+
+
+@pytest.mark.django_db
+def test_authorize_page_shows_who_you_are_signed_in_as():
+    user = get_user_model().objects.create_user("cook", email="cook@example.com", password="pw")
+    client = Client()
+    client_id = _register(client, _discover(client))
+    client.force_login(user)
+
+    params = {
+        "response_type": "code",
+        "client_id": client_id,
+        "redirect_uri": CALLBACK,
+        "scope": "mcp",
+        "code_challenge": "x" * 43,
+        "code_challenge_method": "S256",
+    }
+    response = client.get(reverse("oauth2_provider:authorize"), params)
+
+    assert response.status_code == 200
+    page = response.content.decode()
+    assert "Signed in as <strong>cook</strong>" in page
+    assert "cook@example.com" in page
+    # Switching account goes via the login page and comes back to this same request
+    switch = urlparse(re.search(r'href="([^"]*)">Use a different account', page).group(1).replace("&amp;", "&"))
+    assert switch.path == reverse("accounts:login")
+    (next_url,) = parse_qs(switch.query)["next"]
+    next_parsed = urlparse(next_url)
+    assert next_parsed.path == reverse("oauth2_provider:authorize")
+    assert {k: v[0] for k, v in parse_qs(next_parsed.query).items()} == params
+
+
+def _csrf_token(page):
+    return re.search(r'name="csrfmiddlewaretoken" value="([^"]+)"', page).group(1)
+
+
+@pytest.mark.django_db
+def test_an_old_authorise_page_cant_approve_for_an_account_signed_in_since():
+    """Allow on a page showing one account must not grant access to another signed in from a different tab."""
+    users = get_user_model().objects
+    users.create_user("cook", password="pw")
+    users.create_user("other", password="pw")
+    client = Client(enforce_csrf_checks=True)
+    client_id = _register(client, _discover(client))
+    login_url = reverse("accounts:login")
+
+    def sign_in(username):
+        token = _csrf_token(client.get(login_url).content.decode())
+        response = client.post(login_url, {"username": username, "password": "pw", "csrfmiddlewaretoken": token})
+        assert response.status_code == 302
+
+    params = {
+        "response_type": "code",
+        "client_id": client_id,
+        "redirect_uri": CALLBACK,
+        "scope": "mcp",
+        "code_challenge": "x" * 43,
+        "code_challenge_method": "S256",
+    }
+    authorize_url = reverse("oauth2_provider:authorize")
+
+    sign_in("cook")
+    page = client.get(authorize_url, params).content.decode()
+    assert "Signed in as <strong>cook</strong>" in page
+    old_token = _csrf_token(page)
+
+    # Another tab signs in as someone else, then the first tab's Allow is clicked
+    sign_in("other")
+    response = client.post(authorize_url, {**params, "allow": "Authorize", "csrfmiddlewaretoken": old_token})
+
+    # Signing in issues a new CSRF token, so the old page's form is refused and nothing is granted
+    assert response.status_code == 403
+    assert not Grant.objects.exists()
